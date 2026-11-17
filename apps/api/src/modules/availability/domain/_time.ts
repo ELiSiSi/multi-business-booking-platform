@@ -96,3 +96,26 @@ export function isBefore(a: Date, b: Date): boolean {
 export function maxDate(a: Date, b: Date): Date {
   return a.getTime() >= b.getTime() ? a : b;
 }
+
+export function localDayBounds(
+  date: LocalDate,
+  timezone: string,
+): InstantWindow {
+  const localDay = DateTime.fromISO(date, { zone: timezone });
+
+  if (!localDay.isValid || localDay.toISODate() !== date) {
+    throw new Error(`Invalid local date: ${date} in timezone ${timezone}`);
+  }
+
+  const start = localDay.startOf('day');
+  const end = start.plus({ days: 1 }).startOf('day');
+
+  if (!start.isValid || !end.isValid) {
+    throw new Error(`Could not resolve day boundaries: ${date} @ ${timezone}`);
+  }
+
+  return {
+    start: start.toUTC().toJSDate(),
+    end: end.toUTC().toJSDate(),
+  };
+}

@@ -1,4 +1,5 @@
-import { prisma, type Prisma } from '@reservio/database';
+import { ACTIVE_BOOKING_STATUSES } from '@reservio/booking-core';
+import { prisma, Prisma as PrismaSql, type Prisma } from '@reservio/database';
 
 import type { Weekday } from '../domain/_weekday.js';
 import type {
@@ -130,11 +131,36 @@ export class AvailabilityRepository {
   }
 
   async loadActiveBookings(
-    _resourceId: string,
-    _from: Date,
-    _to: Date,
-    _tx?: Prisma.TransactionClient,
+    resourceId: string,
+    from: Date,
+    to: Date,
+    tx?: Prisma.TransactionClient,
   ): Promise<ActiveBooking[]> {
-    return [];
+    if (from.getTime() >= to.getTime()) {
+      return [];
+    }
+
+    const client: DbClient = tx ?? prisma;
+
+    return client.$queryRaw<ActiveBooking[]>(
+      PrismaSql.sql`
+        SELECT
+          "id",
+          "startAt",
+          "endAt",
+          "bufferMinutes"
+        FROM "Booking"
+        WHERE
+          "resourceId" = ${resourceId}::uuid
+          AND "status"::text IN (
+            ${PrismaSql.join([...ACTIVE_BOOKING_STATUSES])}
+          )
+          AND "startAt" < ${to}
+          AND (
+            "endAt" + ("bufferMinutes" * INTERVAL '1 minute')
+          ) > ${from}
+        ORDER BY "startAt" ASC
+      `,
+    );
   }
 }

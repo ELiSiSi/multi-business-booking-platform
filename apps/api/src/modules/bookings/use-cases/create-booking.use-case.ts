@@ -1,6 +1,7 @@
 import { DateTime } from 'luxon';
 import { prisma, Prisma, type Booking } from '@reservio/database';
 
+import { localDayBounds } from '../../availability/domain/_time.js';
 import { generateSlots } from '../../availability/domain/slot-engine.js';
 import type { SlotEngineInput } from '../../availability/domain/types.js';
 import type { AvailabilityRepository } from '../../availability/repositories/availability.repository.js';
@@ -57,6 +58,7 @@ function resolveTimezone(
   if (locationTimezone && locationTimezone.length > 0) {
     return locationTimezone;
   }
+
   return businessTimezone;
 }
 
@@ -73,6 +75,7 @@ export class CreateBookingUseCase {
       tx: Prisma.TransactionClient,
     ): Promise<Booking> => {
       const startAt = new Date(input.startAt);
+
       if (Number.isNaN(startAt.getTime())) {
         throw new InvalidBookingTimeError(
           `Invalid startAt ISO string: "${input.startAt}"`,
@@ -109,29 +112,25 @@ export class CreateBookingUseCase {
         throw new InvalidBookingTimeError('Could not resolve local date');
       }
 
-      const dayStart = DateTime.fromISO(localDate, { zone: timezone })
-        .startOf('day')
-        .toUTC()
-        .toJSDate();
-      const dayEnd = DateTime.fromISO(localDate, { zone: timezone })
-        .endOf('day')
-        .toUTC()
-        .toJSDate();
+      // Resolve the exact local-day interval and convert it to UTC.
+      const dayBounds = localDayBounds(localDate, timezone);
 
       const rules = await this.availabilityRepository.loadRules(
         context.resource.id,
         tx,
       );
+
       const exceptions = await this.availabilityRepository.loadExceptions(
         context.resource.id,
         localDate,
         tx,
       );
+
       const activeBookings =
         await this.availabilityRepository.loadActiveBookings(
           context.resource.id,
-          dayStart,
-          dayEnd,
+          dayBounds.start,
+          dayBounds.end,
           tx,
         );
 
@@ -158,6 +157,7 @@ export class CreateBookingUseCase {
 
       const slots = generateSlots(engineInput);
       const requestedTime = startAt.getTime();
+
       const isAvailable = slots.some(
         (s) => s.startAt.getTime() === requestedTime,
       );
@@ -175,6 +175,7 @@ export class CreateBookingUseCase {
         where: { id: input.locationId, businessId: input.businessId },
         include: { business: true },
       });
+
       if (!location) {
         throw new BookingContextNotFoundError();
       }
@@ -182,6 +183,7 @@ export class CreateBookingUseCase {
       const resource = await tx.resource.findFirst({
         where: { id: input.resourceId, locationId: location.id },
       });
+
       if (!resource || !resource.isActive) {
         throw new BookingContextNotFoundError();
       }
@@ -189,6 +191,7 @@ export class CreateBookingUseCase {
       const service = await tx.service.findFirst({
         where: { id: input.serviceId, locationId: location.id },
       });
+
       if (!service || !service.isActive) {
         throw new BookingContextNotFoundError();
       }
@@ -201,6 +204,7 @@ export class CreateBookingUseCase {
           },
         },
       });
+
       if (!assignment) {
         throw new ServiceResourceNotAssignedError();
       }
@@ -208,6 +212,7 @@ export class CreateBookingUseCase {
       const endAt = new Date(
         startAt.getTime() + service.durationMinutes * 60_000,
       );
+
       const bufferMinutes =
         resource.bufferMinutes ?? location.business.defaultBufferMinutes;
 
@@ -216,6 +221,7 @@ export class CreateBookingUseCase {
       // Business.pendingTimeoutMinutes later must NOT retroactively
       // affect bookings that were already created.
       const createdAt = new Date();
+
       const pendingExpiresAt = new Date(
         createdAt.getTime() +
           location.business.pendingTimeoutMinutes * 60_000,
@@ -252,6 +258,7 @@ export class CreateBookingUseCase {
       if (isExclusionViolation(error)) {
         throw new SlotUnavailableError();
       }
+
       throw error;
     }
   }

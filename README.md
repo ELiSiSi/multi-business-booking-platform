@@ -100,6 +100,7 @@ buffers, and a shared booking core consumed by both the API and the Worker.
 - **Security by obscurity:** If Admin A tries to access Admin B's resources, the API returns `404` (not `403`) to avoid leaking existence.
 - **Tenant isolation:** Every write operation verifies ownership through the business → location → resource chain.
 - **Cursor-based pagination:** All list endpoints use cursor pagination (not offset) for stable results.
+- **Availability day bounds:** Availability queries use **local-day bounds** computed in the business timezone (with location override). The half-open interval is `[startOfLocalDay, startOfNextLocalDay)`, converted to UTC before querying. See `apps/api/src/modules/availability/domain/_time.ts` (`localDayBounds`).
 
 ---
 

@@ -1,5 +1,6 @@
 import { DateTime } from 'luxon';
 
+import { localDayBounds } from '../domain/_time.js';
 import { generateSlots } from '../domain/slot-engine.js';
 import type {
   LocalDate,
@@ -47,7 +48,8 @@ export class GetAvailabilityUseCase {
     }
 
     const parsed = DateTime.fromISO(input.date, { zone: 'utc' });
-    if (!parsed.isValid) {
+
+    if (!parsed.isValid || parsed.toISODate() !== input.date) {
       throw new InvalidDateError(input.date);
     }
 
@@ -82,14 +84,18 @@ export class GetAvailabilityUseCase {
     }
 
     const timezone = resolveTimezone(context);
+    const dayBounds = localDayBounds(input.date, timezone);
 
     const [rules, exceptions, activeBookings] = await Promise.all([
       this.availabilityRepository.loadRules(context.resource.id),
-      this.availabilityRepository.loadExceptions(context.resource.id, input.date),
+      this.availabilityRepository.loadExceptions(
+        context.resource.id,
+        input.date,
+      ),
       this.availabilityRepository.loadActiveBookings(
         context.resource.id,
-        parsed.startOf('day').toJSDate(),
-        parsed.endOf('day').toJSDate(),
+        dayBounds.start,
+        dayBounds.end,
       ),
     ]);
 
@@ -138,5 +144,6 @@ function resolveTimezone(context: CatalogContext): string {
   if (context.location.timezone && context.location.timezone.length > 0) {
     return context.location.timezone;
   }
+
   return context.business.timezone;
 }
