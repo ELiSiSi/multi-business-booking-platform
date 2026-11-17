@@ -35,6 +35,11 @@ function Initialize-Smoke {
         [string]$AdminEmail = "admin@reservio.local",
         [string]$AdminPassword = "AdminPassword!123"
     )
+    # Reset smoke counters for a fresh run.
+    $Global:Smoke.Passed = 0
+    $Global:Smoke.Failed = 0
+    $Global:Smoke.Failures = @()
+
     $Global:Smoke.BaseUrl = $BaseUrl
     $Global:Smoke.AdminEmail = $AdminEmail
     $Global:Smoke.AdminPassword = $AdminPassword
