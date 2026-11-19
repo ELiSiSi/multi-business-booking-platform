@@ -1,5 +1,7 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 
+import type { AvailabilityCache } from '../../availability/repositories/availability-cache.js';
+
 import type {
   CreateServiceUseCase,
   GetServiceUseCase,
@@ -12,6 +14,7 @@ export interface ServiceRoutesDeps {
   updateService: UpdateServiceUseCase;
   getService: GetServiceUseCase;
   listServices: ListServicesUseCase;
+  availabilityCache: AvailabilityCache;
 }
 
 const locationParamsSchema = {
@@ -221,6 +224,11 @@ export function buildServiceRoutes(
           ...(body.currency !== undefined && { currency: body.currency }),
           ...(body.isActive !== undefined && { isActive: body.isActive }),
         });
+
+        // Invalidate cached availability only after the DB update succeeds.
+        await deps.availabilityCache.invalidateForService(
+          params.serviceId,
+        );
 
         reply.code(200).send({ data: result.service });
       },

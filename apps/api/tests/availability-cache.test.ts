@@ -1,8 +1,14 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { FastifyInstance } from 'fastify';
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';import type { FastifyInstance } from 'fastify';
 
 import { prisma } from '@reservio/database';
-
+import { redis } from '@reservio/redis';
 import { buildApp } from '../src/app.js';
 import { AvailabilityCache } from '../src/modules/availability/repositories/availability-cache.js';
 
@@ -940,6 +946,716 @@ describe('CreateBooking — non-UTC timezone integration', () => {
         where: { id: business.id },
         data: { timezone: originalBusiness.timezone },
       });
+
+      await clearResourceCache();
+    }
+  });
+});
+
+
+
+// ==================================================
+// B03 — Redis Failure Injection
+// ==================================================
+
+async function warmAvailabilityForFaultTests(): Promise<void> {
+  await clearResourceCache();
+
+  const cold = await fetchAvailability();
+
+  expect(cold.statusCode).toBe(200);
+  expect(cold.body.data.cached).toBe(false);
+
+  const warm = await fetchAvailability();
+
+  expect(warm.statusCode).toBe(200);
+  expect(warm.body.data.cached).toBe(true);
+}
+
+async function removeBookingFixtures(
+  bookingIds: string[],
+): Promise<void> {
+  if (bookingIds.length > 0) {
+    await prisma.auditEvent.deleteMany({
+      where: {
+        bookingId: { in: bookingIds },
+      },
+    });
+
+    await prisma.booking.deleteMany({
+      where: {
+        id: { in: bookingIds },
+      },
+    });
+  }
+
+  await clearResourceCache();
+}
+
+async function getBookingStatus(
+  bookingId: string,
+): Promise<string | null> {
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    select: { status: true },
+  });
+
+  return booking?.status ?? null;
+}
+
+async function countActiveBookingsAtStart(): Promise<number> {
+  return prisma.booking.count({
+    where: {
+      resourceId: resource.id,
+      startAt: new Date(BOOKING_START),
+      status: {
+        in: ['pending', 'confirmed', 'no_show'],
+      },
+    },
+  });
+}
+
+// --------------------------------------------------
+// 1. Redis GET failures — PostgreSQL fallback
+// --------------------------------------------------
+
+describe('B03 — Availability fallback when Redis GET fails', () => {
+  it.each([
+    'ECONNRESET',
+    'ETIMEDOUT',
+    'Command timed out',
+  ])(
+    'falls back to PostgreSQL when Redis GET fails: %s',
+    async (errorMessage) => {
+      let bookingId: string | undefined;
+
+      try {
+        // Prepare a valid, warmed cache BEFORE injecting failure.
+        await clearResourceCache();
+
+        const initial = await fetchAvailability();
+
+        expect(initial.statusCode).toBe(200);
+        expect(initial.body.data.cached).toBe(false);
+
+        const warm = await fetchAvailability();
+
+        expect(warm.statusCode).toBe(200);
+        expect(warm.body.data.cached).toBe(true);
+
+        // Change PostgreSQL directly without invalidating Redis.
+        const booking = await createDirectBooking(
+          'confirmed',
+          0,
+        );
+
+        bookingId = booking.id;
+
+        // Inject failure immediately before the target request.
+        const getSpy = vi
+          .spyOn(redis, 'get')
+          .mockRejectedValueOnce(new Error(errorMessage));
+
+        try {
+          const result = await fetchAvailability();
+
+          expect(result.statusCode).toBe(200);
+          expect(result.body.data.cached).toBe(false);
+
+          // PostgreSQL must override stale cached availability.
+          expect(getSlotStarts(result)).not.toContain(
+            BOOKING_START,
+          );
+
+          expect(getSpy).toHaveBeenCalledTimes(1);
+        } finally {
+          getSpy.mockRestore();
+        }
+
+        // The fallback computation should repair the cache.
+        const recovered = await fetchAvailability();
+
+        expect(recovered.statusCode).toBe(200);
+        expect(recovered.body.data.cached).toBe(true);
+
+        expect(getSlotStarts(recovered)).not.toContain(
+          BOOKING_START,
+        );
+      } finally {
+        if (bookingId) {
+          await removeBookingFixtures([bookingId]);
+        } else {
+          await clearResourceCache();
+        }
+      }
+    },
+  );
+});
+
+// --------------------------------------------------
+// 2. Corrupted cache payload
+// --------------------------------------------------
+
+describe('B03 — Corrupted Redis cache payload', () => {
+  it('ignores invalid JSON and recomputes availability from PostgreSQL', async () => {
+    let bookingId: string | undefined;
+
+    const getSpy = vi
+      .spyOn(redis, 'get')
+      .mockResolvedValueOnce('{ invalid-json');
+
+    try {
+      const booking = await createDirectBooking(
+        'confirmed',
+        0,
+      );
+
+      bookingId = booking.id;
+
+      const result = await fetchAvailability();
+
+      expect(result.statusCode).toBe(200);
+      expect(result.body.data.cached).toBe(false);
+
+      expect(getSlotStarts(result)).not.toContain(
+        BOOKING_START,
+      );
+
+      // Verify that the repaired cache is usable.
+      getSpy.mockRestore();
+
+      const recovered = await fetchAvailability();
+
+      expect(recovered.statusCode).toBe(200);
+      expect(recovered.body.data.cached).toBe(true);
+    } finally {
+      getSpy.mockRestore();
+
+      if (bookingId) {
+        await removeBookingFixtures([bookingId]);
+      } else {
+        await clearResourceCache();
+      }
+    }
+  });
+});
+
+// --------------------------------------------------
+// 3. Redis SET failures
+// --------------------------------------------------
+
+describe('B03 — Availability fallback when Redis SET fails', () => {
+  it('returns computed availability even when Redis SET fails', async () => {
+    let bookingId: string | undefined;
+
+    const setSpy = vi
+      .spyOn(redis, 'set')
+      .mockRejectedValueOnce(
+        new Error('Injected Redis SET failure'),
+      );
+
+    try {
+      const booking = await createDirectBooking(
+        'confirmed',
+        0,
+      );
+
+      bookingId = booking.id;
+
+      await clearResourceCache();
+
+      const result = await fetchAvailability();
+
+      expect(result.statusCode).toBe(200);
+      expect(result.body.data.cached).toBe(false);
+
+      expect(getSlotStarts(result)).not.toContain(
+        BOOKING_START,
+      );
+
+      expect(setSpy).toHaveBeenCalled();
+      setSpy.mockRestore();
+
+      // First request after SET recovery fills the cache.
+      const recovered = await fetchAvailability();
+
+      expect(recovered.statusCode).toBe(200);
+      expect(recovered.body.data.cached).toBe(false);
+
+      const warm = await fetchAvailability();
+
+      expect(warm.statusCode).toBe(200);
+      expect(warm.body.data.cached).toBe(true);
+    } finally {
+      setSpy.mockRestore();
+
+      if (bookingId) {
+        await removeBookingFixtures([bookingId]);
+      } else {
+        await clearResourceCache();
+      }
+    }
+  });
+});
+
+// --------------------------------------------------
+// 4. Concurrent requests during Redis outage
+// --------------------------------------------------
+
+describe('B03 — Concurrent availability requests during Redis outage', () => {
+  it('serves 12 concurrent availability requests from PostgreSQL', async () => {
+    let bookingId: string | undefined;
+
+    const getSpy = vi
+      .spyOn(redis, 'get')
+      .mockRejectedValue(
+        new Error('Redis connection unavailable'),
+      );
+
+    const setSpy = vi
+      .spyOn(redis, 'set')
+      .mockRejectedValue(
+        new Error('Redis connection unavailable'),
+      );
+
+    try {
+      const booking = await createDirectBooking(
+        'confirmed',
+        0,
+      );
+
+      bookingId = booking.id;
+
+      await clearResourceCache();
+
+      const responses = await Promise.all(
+        Array.from(
+          { length: 12 },
+          () => fetchAvailability(),
+        ),
+      );
+
+      expect(responses).toHaveLength(12);
+
+      for (const response of responses) {
+        expect(response.statusCode).toBe(200);
+        expect(response.body.data.cached).toBe(false);
+
+        expect(getSlotStarts(response)).not.toContain(
+          BOOKING_START,
+        );
+      }
+
+      // Every concurrent request must see the same DB-backed result.
+      for (const response of responses.slice(1)) {
+        expect(response.body.data.slots).toEqual(
+          responses[0]!.body.data.slots,
+        );
+      }
+
+      getSpy.mockRestore();
+      setSpy.mockRestore();
+
+      // Redis recovers.
+      const firstRecovery = await fetchAvailability();
+
+      expect(firstRecovery.statusCode).toBe(200);
+      expect(firstRecovery.body.data.cached).toBe(false);
+
+      const secondRecovery = await fetchAvailability();
+
+      expect(secondRecovery.statusCode).toBe(200);
+      expect(secondRecovery.body.data.cached).toBe(true);
+    } finally {
+      getSpy.mockRestore();
+      setSpy.mockRestore();
+
+      if (bookingId) {
+        await removeBookingFixtures([bookingId]);
+      } else {
+        await clearResourceCache();
+      }
+    }
+  });
+});
+
+// --------------------------------------------------
+// 5. Cache invalidation SCAN failure after booking commit
+// --------------------------------------------------
+
+describe('B03 — Booking creation when Redis SCAN fails', () => {
+  it('keeps the committed booking and rejects a duplicate despite stale cached availability', async () => {
+    let bookingId: string | undefined;
+
+    try {
+      // Warm cache normally first.
+      await warmAvailabilityForFaultTests();
+
+      // Inject SCAN failure only after cache preparation.
+      const scanSpy = vi
+        .spyOn(redis, 'scan')
+        .mockRejectedValueOnce(
+          new Error('Injected Redis SCAN failure'),
+        );
+
+      try {
+        // PostgreSQL commit should succeed.
+        // Cache invalidation should fail without affecting the response.
+        const created = await createBooking(BOOKING_START);
+
+        expect(created.statusCode).toBe(201);
+        expect(created.body.data.status).toBe('pending');
+
+        bookingId = created.body.data.id;
+
+        expect(scanSpy).toHaveBeenCalledTimes(1);
+
+        expect(await getBookingStatus(bookingId)).toBe(
+          'pending',
+        );
+
+        expect(await countActiveBookingsAtStart()).toBe(1);
+      } finally {
+        scanSpy.mockRestore();
+      }
+
+      // The old cache entry should still exist.
+      const stale = await fetchAvailability();
+
+      expect(stale.statusCode).toBe(200);
+      expect(stale.body.data.cached).toBe(true);
+
+      expect(getSlotStarts(stale)).toContain(
+        BOOKING_START,
+      );
+
+      // PostgreSQL must reject a duplicate even when Redis is stale.
+      const duplicate = await createBooking(BOOKING_START);
+
+      expect(duplicate.statusCode).toBe(409);
+
+      // Exactly one active booking must remain.
+      expect(await countActiveBookingsAtStart()).toBe(1);
+    } finally {
+      if (bookingId) {
+        await removeBookingFixtures([bookingId]);
+      } else {
+        await clearResourceCache();
+      }
+    }
+  });
+});
+
+// --------------------------------------------------
+// 6. Cache invalidation DEL failure after booking commit
+// --------------------------------------------------
+
+describe('B03 — Booking creation when Redis DEL fails', () => {
+  it('preserves a committed booking when cache deletion fails', async () => {
+    let bookingId: string | undefined;
+
+    const delSpy = vi
+      .spyOn(redis, 'del')
+      .mockRejectedValueOnce(
+        new Error('Injected Redis DEL failure'),
+      );
+
+    try {
+      await warmAvailabilityForFaultTests();
+
+      const created = await createBooking(BOOKING_START);
+
+      expect(created.statusCode).toBe(201);
+      expect(created.body.data.status).toBe('pending');
+
+      bookingId = created.body.data.id;
+
+      expect(delSpy).toHaveBeenCalled();
+
+      expect(await getBookingStatus(bookingId)).toBe(
+        'pending',
+      );
+
+      expect(await countActiveBookingsAtStart()).toBe(1);
+
+      delSpy.mockRestore();
+
+      const stale = await fetchAvailability();
+
+      expect(stale.statusCode).toBe(200);
+      expect(stale.body.data.cached).toBe(true);
+
+      expect(getSlotStarts(stale)).toContain(
+        BOOKING_START,
+      );
+
+      // Stale cache must never authorize a duplicate booking.
+      const duplicate = await createBooking(BOOKING_START);
+
+      expect(duplicate.statusCode).toBe(409);
+
+      expect(await countActiveBookingsAtStart()).toBe(1);
+    } finally {
+      delSpy.mockRestore();
+
+      if (bookingId) {
+        await removeBookingFixtures([bookingId]);
+      } else {
+        await clearResourceCache();
+      }
+    }
+  });
+});
+
+// --------------------------------------------------
+// 7. Confirmation when Redis invalidation fails
+// --------------------------------------------------
+
+describe('B03 — Confirmation when Redis invalidation fails', () => {
+  it('returns success after the database confirmation even when SCAN fails', async () => {
+    let bookingId: string | undefined;
+
+    const scanSpy = vi
+      .spyOn(redis, 'scan')
+      .mockRejectedValueOnce(
+        new Error('Redis unavailable during confirmation'),
+      );
+
+    try {
+      const created = await createBooking(BOOKING_START);
+
+      expect(created.statusCode).toBe(201);
+
+      bookingId = created.body.data.id;
+
+      await warmAvailabilityForFaultTests();
+
+      const response = await app.inject({
+        method: 'POST',
+        url: `/bookings/${bookingId}/confirm`,
+        headers: authHeader(admin),
+      });
+
+      expect(response.statusCode).toBe(200);
+
+      expect(response.json().data.status).toBe(
+        'confirmed',
+      );
+
+      expect(scanSpy).toHaveBeenCalled();
+
+      expect(await getBookingStatus(bookingId)).toBe(
+        'confirmed',
+      );
+    } finally {
+      scanSpy.mockRestore();
+
+      if (bookingId) {
+        await removeBookingFixtures([bookingId]);
+      } else {
+        await clearResourceCache();
+      }
+    }
+  });
+});
+
+// --------------------------------------------------
+// 8. Cancellation when Redis invalidation fails
+// --------------------------------------------------
+
+describe('B03 — Cancellation when Redis invalidation fails', () => {
+  it('commits cancellation and allows a new booking from PostgreSQL despite stale cache', async () => {
+    const bookingIds: string[] = [];
+
+    const delSpy = vi
+      .spyOn(redis, 'del')
+      .mockRejectedValueOnce(
+        new Error('Redis DEL failure during cancellation'),
+      );
+
+    try {
+      const created = await createBooking(BOOKING_START);
+
+      expect(created.statusCode).toBe(201);
+
+      const originalBookingId = created.body.data.id;
+
+      bookingIds.push(originalBookingId);
+
+      const confirm = await app.inject({
+        method: 'POST',
+        url: `/bookings/${originalBookingId}/confirm`,
+        headers: authHeader(admin),
+      });
+
+      expect(confirm.statusCode).toBe(200);
+
+      await warmAvailabilityForFaultTests();
+
+      const cancel = await app.inject({
+        method: 'POST',
+        url: `/bookings/${originalBookingId}/cancel`,
+        headers: authHeader(admin),
+        payload: {
+          reason: 'B03 Redis failure injection',
+        },
+      });
+
+      expect(cancel.statusCode).toBe(200);
+
+      expect(cancel.json().data.status).toBe(
+        'cancelled',
+      );
+
+      expect(delSpy).toHaveBeenCalled();
+
+      expect(await getBookingStatus(originalBookingId)).toBe(
+        'cancelled',
+      );
+
+      delSpy.mockRestore();
+
+      // Cache may still say the slot is unavailable.
+      const stale = await fetchAvailability();
+
+      expect(stale.statusCode).toBe(200);
+      expect(stale.body.data.cached).toBe(true);
+
+      expect(getSlotStarts(stale)).not.toContain(
+        BOOKING_START,
+      );
+
+      // PostgreSQL says the original booking is cancelled.
+      // The same slot must now be bookable.
+      const replacement = await createBooking(BOOKING_START);
+
+      expect(replacement.statusCode).toBe(201);
+
+      const replacementBookingId =
+        replacement.body.data.id;
+
+      bookingIds.push(replacementBookingId);
+
+      expect(replacementBookingId).not.toBe(
+        originalBookingId,
+      );
+
+      expect(await getBookingStatus(replacementBookingId)).toBe(
+        'pending',
+      );
+    } finally {
+      delSpy.mockRestore();
+
+      await removeBookingFixtures(bookingIds);
+    }
+  });
+});
+
+// --------------------------------------------------
+// 9. Service-level cache invalidation failure
+// --------------------------------------------------
+
+describe('B03 — Service cache invalidation failures', () => {
+  it('does not throw when service invalidation SCAN fails', async () => {
+    const cacheKey =
+      `slots:${business.id}:${resource.id}:${service.id}:${MONDAY}`;
+
+    await redis.set(cacheKey, 'test-cache', 'EX', 90);
+
+    const scanSpy = vi
+      .spyOn(redis, 'scan')
+      .mockRejectedValueOnce(
+        new Error('Service invalidation SCAN failure'),
+      );
+
+    try {
+      await expect(
+        availabilityCache.invalidateForService(service.id),
+      ).resolves.toBeUndefined();
+
+      expect(scanSpy).toHaveBeenCalled();
+
+      expect(await redis.exists(cacheKey)).toBe(1);
+    } finally {
+      scanSpy.mockRestore();
+
+      await redis.del(cacheKey);
+    }
+  });
+
+  it('does not throw when service invalidation DEL fails', async () => {
+    const cacheKey =
+      `slots:${business.id}:${resource.id}:${service.id}:${MONDAY}`;
+
+    await redis.set(cacheKey, 'test-cache', 'EX', 90);
+
+    const delSpy = vi
+      .spyOn(redis, 'del')
+      .mockRejectedValueOnce(
+        new Error('Service invalidation DEL failure'),
+      );
+
+    try {
+      await expect(
+        availabilityCache.invalidateForService(service.id),
+      ).resolves.toBeUndefined();
+
+      expect(delSpy).toHaveBeenCalled();
+
+      expect(await redis.exists(cacheKey)).toBe(1);
+    } finally {
+      delSpy.mockRestore();
+
+      await redis.del(cacheKey);
+    }
+  });
+});
+
+// --------------------------------------------------
+// 10. Cache TTL and recovery
+// --------------------------------------------------
+
+describe('B03 — Cache TTL and recovery', () => {
+  it('stores availability with the expected 90-second TTL', async () => {
+    await clearResourceCache();
+
+    const result = await fetchAvailability();
+
+    expect(result.statusCode).toBe(200);
+
+    const cacheKey =
+      `slots:${business.id}:${resource.id}:${service.id}:${MONDAY}`;
+
+    const ttl = await redis.ttl(cacheKey);
+
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(90);
+  });
+
+  it('recovers normal cache behavior after a temporary Redis failure', async () => {
+    const getSpy = vi
+      .spyOn(redis, 'get')
+      .mockRejectedValueOnce(
+        new Error('Temporary Redis outage'),
+      );
+
+    try {
+      await clearResourceCache();
+
+      const duringFailure = await fetchAvailability();
+
+      expect(duringFailure.statusCode).toBe(200);
+      expect(duringFailure.body.data.cached).toBe(false);
+
+      getSpy.mockRestore();
+
+      // The fallback path should have populated Redis.
+      const recovered = await fetchAvailability();
+
+      expect(recovered.statusCode).toBe(200);
+      expect(recovered.body.data.cached).toBe(true);
+    } finally {
+      getSpy.mockRestore();
 
       await clearResourceCache();
     }

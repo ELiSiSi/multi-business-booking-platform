@@ -42,7 +42,8 @@ $sections = @(
     "09-availability.ps1",
     "10-bookings.ps1",
     "11-production-scenarios.ps1",
-    "12-client-scenarios.ps1"
+    "12-client-scenarios.ps1",
+    "13-redis-failure-tolerance.ps1"
 )
 
 foreach ($file in $sections) {

@@ -11,10 +11,15 @@ const globalForRedis = globalThis as unknown as {
 export const redis: Redis =
   globalForRedis.redis ??
   new Redis(env.REDIS_URL, {
-    maxRetriesPerRequest: null,
+    // Fail fast instead of allowing requests to wait indefinitely.
+    commandTimeout: 1_000,
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
+
     enableReadyCheck: true,
     lazyConnect: false,
 
+    // Keep reconnecting in the background when Redis becomes available.
     retryStrategy(times: number) {
       return Math.min(times * 200, 2_000);
     },

@@ -64,7 +64,7 @@ export default fp(
           tags: ['health'],
           summary: 'Readiness probe',
           description:
-            'Checks PostgreSQL and Redis connectivity. Returns 503 if either is unreachable.',
+            'Checks PostgreSQL connectivity. Redis is an optional dependency; its failure does not make the API unavailable.',
           response: {
             200: {
               type: 'object',
@@ -109,17 +109,31 @@ export default fp(
           await prisma.$queryRaw`SELECT 1`;
           checks.postgres = true;
         } catch (err) {
-          app.log.error({ err }, 'Readiness check: Postgres unreachable');
+          app.log.error(
+            { err },
+            'Readiness check: PostgreSQL unreachable',
+          );
         }
 
         try {
           const pong = await redis.ping();
           checks.redis = pong === 'PONG';
+
+          if (!checks.redis) {
+            app.log.warn(
+              { response: pong },
+              'Readiness check: Redis returned an unexpected response',
+            );
+          }
         } catch (err) {
-          app.log.error({ err }, 'Readiness check: Redis unreachable');
+          app.log.warn(
+            { err },
+            'Readiness check: Redis unavailable (degraded mode)',
+          );
         }
 
-        const ready = checks.postgres && checks.redis;
+
+        const ready = checks.postgres;
 
         return reply.code(ready ? 200 : 503).send({
           status: ready ? 'ready' : 'not_ready',

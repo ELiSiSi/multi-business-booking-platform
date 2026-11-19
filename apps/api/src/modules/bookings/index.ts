@@ -23,8 +23,7 @@ export async function registerBookingModule(
   const bookingRepository = new BookingRepository();
   const idempotencyRepository = new IdempotencyRepository();
   const businessRepository = new BusinessRepository();
-  const availabilityCache = new AvailabilityCache();
-  const availabilityRepository = new AvailabilityRepository();
+const availabilityCache = new AvailabilityCache(app.log);  const availabilityRepository = new AvailabilityRepository();
 
   const uow = new PrismaUnitOfWork(prisma);
   const transitionBooking = new TransitionBookingUseCase(uow);

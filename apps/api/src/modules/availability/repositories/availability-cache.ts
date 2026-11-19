@@ -1,8 +1,12 @@
+import type { FastifyInstance } from 'fastify';
+
 import { redis } from '@reservio/redis';
 
 import type { LocalDate, Slot } from '../domain/types.js';
 
 const TTL_SECONDS = 90;
+
+type CacheLogger = Pick<FastifyInstance['log'], 'warn'>;
 
 export interface CachedAvailability {
   timezone: string;
@@ -20,6 +24,16 @@ function buildKey(
 }
 
 export class AvailabilityCache {
+  constructor(private readonly logger?: CacheLogger) {}
+
+  private warn(
+    message: string,
+    err: unknown,
+    context: Record<string, string>,
+  ): void {
+    this.logger?.warn({ err, ...context }, message);
+  }
+
   async get(
     businessId: string,
     resourceId: string,
@@ -27,12 +41,32 @@ export class AvailabilityCache {
     date: LocalDate,
   ): Promise<CachedAvailability | null> {
     const key = buildKey(businessId, resourceId, serviceId, date);
-    const raw = await redis.get(key);
+
+    let raw: string | null;
+
+    try {
+      raw = await redis.get(key);
+    } catch (err) {
+      this.warn(
+        'Availability cache read failed; falling back to database',
+        err,
+        { key },
+      );
+
+      return null;
+    }
+
     if (!raw) return null;
 
     try {
       return JSON.parse(raw) as CachedAvailability;
-    } catch {
+    } catch (err) {
+      this.warn(
+        'Availability cache contains invalid JSON',
+        err,
+        { key },
+      );
+
       return null;
     }
   }
@@ -46,53 +80,74 @@ export class AvailabilityCache {
     slots: Slot[],
   ): Promise<void> {
     const key = buildKey(businessId, resourceId, serviceId, date);
+
     const payload: CachedAvailability = {
       timezone,
       date,
-      slots: slots.map((s) => ({
-        startAt: s.startAt.toISOString(),
-        endAt: s.endAt.toISOString(),
+      slots: slots.map((slot) => ({
+        startAt: slot.startAt.toISOString(),
+        endAt: slot.endAt.toISOString(),
       })),
     };
 
-    await redis.set(key, JSON.stringify(payload), 'EX', TTL_SECONDS);
+    try {
+      await redis.set(
+        key,
+        JSON.stringify(payload),
+        'EX',
+        TTL_SECONDS,
+      );
+    } catch (err) {
+      this.warn(
+        'Availability cache write failed',
+        err,
+        { key },
+      );
+    }
   }
 
   async invalidateForResource(resourceId: string): Promise<void> {
-    let cursor = '0';
-    const pattern = `slots:*:${resourceId}:*`;
-
-    do {
-      const [next, batch] = await redis.scan(
-        cursor,
-        'MATCH',
-        pattern,
-        'COUNT',
-        100,
-      );
-      if (batch.length > 0) {
-        await redis.del(...batch);
-      }
-      cursor = next;
-    } while (cursor !== '0');
+    await this.invalidateByPattern(
+      `slots:*:${resourceId}:*`,
+      { resourceId },
+    );
   }
 
   async invalidateForService(serviceId: string): Promise<void> {
-    let cursor = '0';
-    const pattern = `slots:*:*:${serviceId}:*`;
+    await this.invalidateByPattern(
+      `slots:*:*:${serviceId}:*`,
+      { serviceId },
+    );
+  }
 
-    do {
-      const [next, batch] = await redis.scan(
-        cursor,
-        'MATCH',
-        pattern,
-        'COUNT',
-        100,
+  private async invalidateByPattern(
+    pattern: string,
+    context: Record<string, string>,
+  ): Promise<void> {
+    let cursor = '0';
+
+    try {
+      do {
+        const [next, batch] = await redis.scan(
+          cursor,
+          'MATCH',
+          pattern,
+          'COUNT',
+          100,
+        );
+
+        if (batch.length > 0) {
+          await redis.del(...batch);
+        }
+
+        cursor = next;
+      } while (cursor !== '0');
+    } catch (err) {
+      this.warn(
+        'Availability cache invalidation failed',
+        err,
+        context,
       );
-      if (batch.length > 0) {
-        await redis.del(...batch);
-      }
-      cursor = next;
-    } while (cursor !== '0');
+    }
   }
 }

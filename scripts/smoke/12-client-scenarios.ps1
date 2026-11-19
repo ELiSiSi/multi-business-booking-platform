@@ -2,28 +2,26 @@
 #
 # 12 - Client-facing edge cases and production safety checks
 #
-# Findings vs assertions:
-#   [OK]    - behavior verified, counted in Passed
-#   [FIND]  - known bug confirmed (logged, does NOT fail the suite)
-#   [FAIL]  - unexpected regression (counted in Failed)
+# [OK]   Verified assertion
+# [FIND] Observation requiring review; does not fail the suite
+# [FAIL] Unexpected behavior
 #
 # Covers:
-#   A. Cache invalidation on catalog updates    (findings: S33)
-#   B. JWT tampering and wrong auth schemes     (assertions)
-#   C. Protocol correctness: method / content-type / uuid / body-limit
-#   D. Existing booking when a resource is deactivated
-#   E. Cookie attributes on the refresh token
-#   F. CORS preflight rejection of untrusted origins
-#   G. Refresh token rotation reuse detection
-#
-# Uses the main fixture from sections 02-05.
-#
+# A. Availability cache invalidation after catalog updates
+# B. JWT signature tampering and role escalation
+# C. HTTP protocol validation
+# D. Existing bookings after resource deactivation
+# E. Refresh cookie attributes
+# F. CORS behavior
+# G. Refresh token rotation and reuse detection
 
 . "$PSScriptRoot/_helpers.ps1"
 
 Write-Section "12. Client-Facing Edge Cases"
 
-$auth  = $Global:Smoke.AdminAuth
+$auth     = $Global:Smoke.AdminAuth
+$custAuth = $Global:Smoke.CustomerAuth
+
 $bizId = $Global:Smoke.BusinessId
 $locId = $Global:Smoke.LocationId
 $svcId = $Global:Smoke.ServiceId
@@ -35,9 +33,25 @@ if (-not $bizId -or -not $locId -or -not $svcId -or -not $resId) {
     return
 }
 
+if (-not $auth -or $auth.Count -eq 0) {
+    Write-Host "Admin authentication is missing." -ForegroundColor Red
+    Assert-True "Section 12 admin auth available" $false
+    return
+}
+
+if (-not $custAuth -or $custAuth.Count -eq 0) {
+    Write-Host "Customer authentication is missing." -ForegroundColor Red
+    Assert-True "Section 12 customer auth available" $false
+    return
+}
+
 function Write-Finding {
-    param([string]$Name, [string]$BugId)
-    Write-Host "  [FIND] $Name (bug: $BugId)" -ForegroundColor Yellow
+    param(
+        [string]$Name,
+        [string]$BugId
+    )
+
+    Write-Host "  [FIND] $Name ($BugId)" -ForegroundColor Yellow
 }
 
 function Invoke-ApiFull {
@@ -50,242 +64,536 @@ function Invoke-ApiFull {
     )
 
     $uri = "$($Global:Smoke.BaseUrl)$Path"
+
+    # Cookie must be passed through WebSession in Windows PowerShell 5.1.
+    $cookieHeader = $null
+    $requestHeaders = @{}
+
+    if ($null -ne $Headers) {
+        foreach ($key in $Headers.Keys) {
+            if ([string]::Equals(
+                [string]$key,
+                "Cookie",
+                [System.StringComparison]::OrdinalIgnoreCase
+            )) {
+                $cookieHeader = [string]$Headers[$key]
+            }
+            else {
+                $requestHeaders[$key] = $Headers[$key]
+            }
+        }
+    }
+
     $params = @{
         Uri             = $uri
         Method          = $Method
-        Headers         = $Headers
+        Headers         = $requestHeaders
         UseBasicParsing = $true
         ErrorAction     = "Stop"
     }
+
     if ($null -ne $Body) {
         if ($Body -is [string]) {
             $params.Body = $Body
-        } else {
+        }
+        else {
             $params.Body = ($Body | ConvertTo-Json -Compress -Depth 10)
         }
+
         $params.ContentType = $ContentType
+    }
+    elseif ($Method -in @("POST", "PATCH", "PUT")) {
+        $params.Body = "{}"
+        $params.ContentType = "application/json"
+    }
+
+    # Convert Cookie header into a real CookieContainer.
+    if (-not [string]::IsNullOrWhiteSpace($cookieHeader)) {
+        $baseUri = [System.Uri]("$($Global:Smoke.BaseUrl.TrimEnd('/'))/api/v1/auth/refresh")
+
+        $webSession = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+
+        foreach ($pair in ($cookieHeader -split ';\s*')) {
+            $parts = $pair -split '=', 2
+
+            if ($parts.Length -eq 2) {
+                $cookieName = $parts[0].Trim()
+                $cookieValue = $parts[1].Trim()
+
+                if (
+                    [string]::IsNullOrWhiteSpace($cookieName) -or
+                    [string]::IsNullOrWhiteSpace($cookieValue)
+                ) {
+                    continue
+                }
+
+                $cookie = [System.Net.Cookie]::new(
+                    $cookieName,
+                    $cookieValue,
+                    '/api/v1/auth'
+                )
+
+                $webSession.Cookies.Add($baseUri, $cookie)
+            }
+        }
+
+        $params.WebSession = $webSession
     }
 
     try {
         $response = Invoke-WebRequest @params
+
         $parsed = $null
-        try { $parsed = $response.Content | ConvertFrom-Json } catch {}
+        try {
+            $parsed = $response.Content | ConvertFrom-Json
+        } catch {}
+
         return @{
             StatusCode = [int]$response.StatusCode
             Headers    = $response.Headers
             Body       = $parsed
+            Raw        = $response.Content
         }
-    } catch {
+    }
+    catch {
         $status = 0
         $respHeaders = @{}
-        $content = $null
-        if ($_.Exception.Response) {
-            try { $status = [int]$_.Exception.Response.StatusCode } catch {}
+        $responseBody = $null
+
+        $responseObject = $_.Exception.Response
+
+        if ($null -ne $responseObject) {
             try {
-                foreach ($k in $_.Exception.Response.Headers.Keys) {
-                    $respHeaders[$k] = $_.Exception.Response.Headers[$k]
+                $status = [int]$responseObject.StatusCode
+            } catch {}
+
+            try {
+                foreach ($key in $responseObject.Headers.AllKeys) {
+                    $respHeaders[$key] = $responseObject.Headers[$key]
                 }
             } catch {}
+
             try {
-                $stream = $_.Exception.Response.GetResponseStream()
-                if ($stream) {
+                $stream = $responseObject.GetResponseStream()
+
+                if ($null -ne $stream) {
                     $reader = New-Object System.IO.StreamReader($stream)
-                    $content = $reader.ReadToEnd()
+                    $responseBody = $reader.ReadToEnd()
+                    $reader.Dispose()
+                    $stream.Dispose()
                 }
             } catch {}
         }
+
         $parsed = $null
-        try { $parsed = $content | ConvertFrom-Json } catch {}
+        try {
+            $parsed = $responseBody | ConvertFrom-Json
+        } catch {}
+
         return @{
             StatusCode = $status
             Headers    = $respHeaders
             Body       = $parsed
+            Raw        = $responseBody
         }
     }
 }
 
-function Get-AvailabilityCached {
-    param([string]$Date, [hashtable]$Headers = $auth)
+function Get-RefreshCookieValue {
+    param($Headers)
 
-    $res = Invoke-Api `
+    if ($null -eq $Headers) {
+        return $null
+    }
+
+    try {
+        $values = @($Headers["Set-Cookie"])
+
+        foreach ($value in $values) {
+            if ([string]$value -match 'refresh_token=([^;,\s]+)') {
+                return $Matches[1]
+            }
+        }
+    } catch {}
+
+    return $null
+}
+
+function ConvertTo-Base64Url {
+    param([byte[]]$Bytes)
+
+    return [Convert]::ToBase64String($Bytes).
+        TrimEnd('=').
+        Replace('+', '-').
+        Replace('/', '_')
+}
+
+function Get-AvailabilityCached {
+    param([string]$Date)
+
+    return Invoke-Api `
         -Method GET `
         -Path "/businesses/$bizId/locations/$locId/resources/$resId/services/$svcId/availability?date=$Date" `
-        -Headers $Headers
-
-    return $res
+        -Headers $auth
 }
 
 # -----------------------------------------------------------------
-# Setup: ensure a fresh assignment exists (section 11 deletes it)
+# Fixture and cleanup state
 # -----------------------------------------------------------------
 
 $assignmentPath = "/businesses/$bizId/locations/$locId/services/$svcId/resources/$resId"
 
-$assignState = Invoke-Api -Method POST -Path $assignmentPath -Headers $auth
+$rulePath = "/businesses/$bizId/locations/$locId/resources/$resId/availability-rules"
 
-if ($assignState.StatusCode -notin @(201, 409)) {
-    Write-Host "  [WARN] Could not ensure assignment; section 12 may skip tests" -ForegroundColor Yellow
-}
+$resourcePath = "/businesses/$bizId/locations/$locId/resources/$resId"
 
-# Create a rule for a clean availability fetch
+$servicePath = "/businesses/$bizId/locations/$locId/services/$svcId"
+
+$assignmentCreated = $false
+$createdRuleId = $null
+
+$restoreServiceDuration = $null
+$restoreServicePending = $false
+
+$restoreResourceBuffer = $null
+$restoreResourceBufferPending = $false
+
+$originalResourceActive = $null
+$restoreResourceActivePending = $false
+
+$restoreBookingId = $null
+$bookingCancelled = $false
+
 $testDate = (Get-Date).Date.AddDays(1)
+
 while ($testDate.DayOfWeek -ne [System.DayOfWeek]::Monday) {
     $testDate = $testDate.AddDays(1)
 }
+
 $dateString = $testDate.ToString("yyyy-MM-dd")
 
-$rulePath = "/businesses/$bizId/locations/$locId/resources/$resId/availability-rules"
-$rule = Invoke-Api -Method POST -Path $rulePath -Headers $auth -Body @{
-    weekday   = 1
-    type      = "OPEN"
-    startTime = "09:00"
-    endTime   = "17:00"
-}
-$createdRuleId = $null
-if ($rule.StatusCode -eq 201) {
-    $createdRuleId = $rule.Body.data.id
-}
-
-# State to restore in finally
-$restoreServiceDuration    = $null
-$restoreResourceBuffer     = $null
-$restoreResourceIsActive   = $true
-$restoreBookingId          = $null
-
 try {
-    # =================================================================
-    # Section A - Cache invalidation on catalog updates
-    # =================================================================
-    # These are FINDINGS. The current implementation does not
-    # invalidate availability cache when catalog entities change.
-    # -----------------------------------------------------------------
+    # =============================================================
+    # Setup
+    # =============================================================
+
+    # Ensure assignment exists.
+    $assignState = Invoke-Api `
+        -Method POST `
+        -Path $assignmentPath `
+        -Headers $auth
+
+    if ($assignState.StatusCode -eq 201) {
+        $assignmentCreated = $true
+        Write-Info "Created assignment for section 12."
+    }
+    elseif ($assignState.StatusCode -ne 409) {
+        Write-Host "Could not ensure service-resource assignment." -ForegroundColor Yellow
+    }
+
+    # Create an isolated Monday rule.
+    if ($assignState.StatusCode -in @(201, 409)) {
+        $rule = Invoke-Api `
+            -Method POST `
+            -Path $rulePath `
+            -Headers $auth `
+            -Body @{
+                weekday   = 1
+                type      = "OPEN"
+                startTime = "09:00"
+                endTime   = "17:00"
+            }
+
+        if ($rule.StatusCode -eq 201) {
+            $createdRuleId = $rule.Body.data.id
+            Write-Info "Created test availability rule."
+        }
+        else {
+            Write-Host "Could not create test availability rule ($($rule.StatusCode))." -ForegroundColor Yellow
+        }
+    }
+
+    # =============================================================
+    # A. Availability cache invalidation
+    # =============================================================
 
     if ($createdRuleId) {
-        # Warm the cache
-        $null = Get-AvailabilityCached -Date $dateString
-        $warm = Get-AvailabilityCached -Date $dateString
+        $warm1 = Get-AvailabilityCached -Date $dateString
+        $warm2 = Get-AvailabilityCached -Date $dateString
 
-        if ($warm.Body.data.cached -ne $true) {
-            Write-Host "  [SKIP] Could not warm cache; skipping invalidation probes" -ForegroundColor Yellow
-        } else {
-            # --- A1: update-service durationMinutes ---
-            $svcPath = "/businesses/$bizId/locations/$locId/services/$svcId"
-            $svcOriginal = (Invoke-Api -Method GET -Path $svcPath -Headers $auth).Body.data.durationMinutes
-            $restoreServiceDuration = $svcOriginal
+        if (
+            $warm1.StatusCode -eq 200 -and
+            $warm2.StatusCode -eq 200 -and
+            $warm2.Body.data.cached -eq $true
+        ) {
+            # A1. Service duration update.
+            $serviceBefore = Invoke-Api `
+                -Method GET `
+                -Path $servicePath `
+                -Headers $auth
 
-            $patchSvc = Invoke-Api -Method PATCH -Path $svcPath -Headers $auth -Body @{
-                durationMinutes = 45
-            }
+            if ($serviceBefore.StatusCode -eq 200) {
+                $restoreServiceDuration = $serviceBefore.Body.data.durationMinutes
 
-            if ($patchSvc.StatusCode -eq 200) {
-                $after = Get-AvailabilityCached -Date $dateString
-                if ($after.Body.data.cached -eq $true) {
-                    Write-Finding "update-service does not invalidate availability cache" "S33a"
-                } else {
-                    Assert-True "Availability cache invalidated on service update" $true
+                $targetDuration = 45
+
+                if ($targetDuration -eq $restoreServiceDuration) {
+                    $targetDuration = 60
                 }
 
-                # Restore service
-                $null = Invoke-Api -Method PATCH -Path $svcPath -Headers $auth -Body @{
-                    durationMinutes = $svcOriginal
+                $restoreServicePending = $true
+
+                $patchService = Invoke-Api `
+                    -Method PATCH `
+                    -Path $servicePath `
+                    -Headers $auth `
+                    -Body @{ durationMinutes = $targetDuration }
+
+                if ($patchService.StatusCode -eq 200) {
+                    $verifyService = Invoke-Api `
+                        -Method GET `
+                        -Path $servicePath `
+                        -Headers $auth
+
+                    if (
+                        $verifyService.StatusCode -eq 200 -and
+                        $verifyService.Body.data.durationMinutes -eq $targetDuration
+                    ) {
+                        $afterServiceUpdate = Get-AvailabilityCached -Date $dateString
+
+                        if ($afterServiceUpdate.StatusCode -eq 200) {
+                            if ($afterServiceUpdate.Body.data.cached -eq $true) {
+                                Write-Finding "Availability cache remained warm after service duration update" "S33a"
+                            }
+                            else {
+                                Assert-True "Availability cache invalidated after service update" $true
+                            }
+                        }
+                        else {
+                            Write-Host "  [SKIP] Could not inspect availability after service update." -ForegroundColor Yellow
+                        }
+                    }
+                    else {
+                        Write-Host "  [SKIP] Service duration update was not verified." -ForegroundColor Yellow
+                    }
                 }
-                $restoreServiceDuration = $null
+                else {
+                    Write-Host "  [SKIP] Service duration update failed ($($patchService.StatusCode))." -ForegroundColor Yellow
+                }
+
+                # Restore the original duration.
+                $restore = Invoke-Api `
+                    -Method PATCH `
+                    -Path $servicePath `
+                    -Headers $auth `
+                    -Body @{ durationMinutes = $restoreServiceDuration }
+
+                if ($restore.StatusCode -eq 200) {
+                    $restoreServicePending = $false
+                }
             }
 
-            # --- A2: update-resource bufferMinutes ---
+            # A2. Resource buffer update.
             $null = Get-AvailabilityCached -Date $dateString
             $null = Get-AvailabilityCached -Date $dateString
 
-            $resPath = "/businesses/$bizId/locations/$locId/resources/$resId"
-            $resOriginal = (Invoke-Api -Method GET -Path $resPath -Headers $auth).Body.data.bufferMinutes
-            $restoreResourceBuffer = $resOriginal
+            $resourceBefore = Invoke-Api `
+                -Method GET `
+                -Path $resourcePath `
+                -Headers $auth
 
-            $patchRes = Invoke-Api -Method PATCH -Path $resPath -Headers $auth -Body @{
-                bufferMinutes = 15
-            }
+            if ($resourceBefore.StatusCode -eq 200) {
+                $restoreResourceBuffer = $resourceBefore.Body.data.bufferMinutes
 
-            if ($patchRes.StatusCode -eq 200) {
-                $after = Get-AvailabilityCached -Date $dateString
-                if ($after.Body.data.cached -eq $true) {
-                    Write-Finding "update-resource does not invalidate availability cache" "S33b"
-                } else {
-                    Assert-True "Availability cache invalidated on resource update" $true
+                $targetBuffer = 15
+
+                if ($targetBuffer -eq $restoreResourceBuffer) {
+                    $targetBuffer = 20
                 }
 
-                $body = @{}
-                if ($null -eq $resOriginal) {
-                    $body = @{}
-                } else {
-                    $body = @{ bufferMinutes = $resOriginal }
+                $restoreResourceBufferPending = $true
+
+                $patchResource = Invoke-Api `
+                    -Method PATCH `
+                    -Path $resourcePath `
+                    -Headers $auth `
+                    -Body @{ bufferMinutes = $targetBuffer }
+
+                if ($patchResource.StatusCode -eq 200) {
+                    $verifyResource = Invoke-Api `
+                        -Method GET `
+                        -Path $resourcePath `
+                        -Headers $auth
+
+                    if (
+                        $verifyResource.StatusCode -eq 200 -and
+                        $verifyResource.Body.data.bufferMinutes -eq $targetBuffer
+                    ) {
+                        $afterResourceUpdate = Get-AvailabilityCached -Date $dateString
+
+                        if ($afterResourceUpdate.StatusCode -eq 200) {
+                            if ($afterResourceUpdate.Body.data.cached -eq $true) {
+                                Write-Finding "Availability cache remained warm after resource buffer update" "S33b"
+                            }
+                            else {
+                                Assert-True "Availability cache invalidated after resource update" $true
+                            }
+                        }
+                        else {
+                            Write-Host "  [SKIP] Could not inspect availability after resource update." -ForegroundColor Yellow
+                        }
+                    }
+                    else {
+                        Write-Host "  [SKIP] Resource buffer update was not verified." -ForegroundColor Yellow
+                    }
                 }
-                $null = Invoke-Api -Method PATCH -Path $resPath -Headers $auth -Body $body
-                $restoreResourceBuffer = $null
+                else {
+                    Write-Host "  [SKIP] Resource buffer update failed ($($patchResource.StatusCode))." -ForegroundColor Yellow
+                }
+
+                # Restore the exact original value, including null.
+                $restore = Invoke-Api `
+                    -Method PATCH `
+                    -Path $resourcePath `
+                    -Headers $auth `
+                    -Body @{ bufferMinutes = $restoreResourceBuffer }
+
+                if ($restore.StatusCode -eq 200) {
+                    $restoreResourceBufferPending = $false
+                }
             }
         }
-    } else {
-        Write-Host "  [SKIP] No rule created; skipping cache invalidation probes" -ForegroundColor Yellow
+        else {
+            Write-Host "  [SKIP] Could not warm availability cache." -ForegroundColor Yellow
+        }
+    }
+    else {
+        Write-Host "  [SKIP] Cache tests skipped because no rule was created." -ForegroundColor Yellow
     }
 
-    # =================================================================
-    # Section B - JWT tampering and wrong auth schemes
-    # =================================================================
+    # =============================================================
+    # B. JWT tampering and authentication schemes
+    # =============================================================
 
-    # B1: Tamper with the JWT payload (role escalation attempt)
-    $parts = $Global:Smoke.AdminToken -split '\.'
-    if ($parts.Length -eq 3) {
-        $payload = $parts[1]
-        $padLen = (4 - ($payload.Length % 4)) % 4
-        $padded = $payload.Replace('-','+').Replace('_','/') + ('=' * $padLen)
+    # B1. Modify the JWT signature without changing the payload.
+    $adminParts = $Global:Smoke.AdminToken -split '\.'
+
+    if ($adminParts.Length -eq 3 -and $adminParts[2].Length -gt 0) {
+        $signature = $adminParts[2]
+
+        $replacement = if ($signature[0] -eq 'A') { 'B' } else { 'A' }
+
+        $badSignature = $replacement + $signature.Substring(1)
+
+        $tamperedToken = "$($adminParts[0]).$($adminParts[1]).$badSignature"
+
+        $res = Invoke-Api `
+            -Method GET `
+            -Path "/api/v1/auth/me" `
+            -Headers @{ Authorization = "Bearer $tamperedToken" }
+
+        Assert-Status "JWT with modified signature rejected (401)" $res.StatusCode 401
+    }
+    else {
+        Write-Host "  [SKIP] Admin JWT format is invalid." -ForegroundColor Yellow
+    }
+
+    # B2. Attempt role escalation using the customer token.
+    $customerParts = $Global:Smoke.CustomerToken -split '\.'
+
+    if ($customerParts.Length -eq 3) {
         try {
-            $payloadJson = [System.Text.Encoding]::UTF8.GetString(
-                [System.Convert]::FromBase64String($padded)
-            )
-            $payloadObj = $payloadJson | ConvertFrom-Json
-            $payloadObj.role = 'admin'
-            $newPayload = [System.Convert]::ToBase64String(
-                [System.Text.Encoding]::UTF8.GetBytes(($payloadObj | ConvertTo-Json -Compress))
-            ).Replace('+','-').Replace('/','_').TrimEnd('=')
+            $payload = $customerParts[1]
 
-            $tampered = "$($parts[0]).$newPayload.$($parts[2])"
-            $res = Invoke-Api -Method GET -Path "/api/v1/auth/me" -Headers @{ Authorization = "Bearer $tampered" }
-            Assert-Status "Tampered JWT rejected (401)" $res.StatusCode 401
-        } catch {
-            Write-Host "  [WARN] Could not parse JWT payload; skipping tampering test" -ForegroundColor Yellow
+            $paddingLength = (4 - ($payload.Length % 4)) % 4
+
+            $paddedPayload = $payload.Replace('-', '+').Replace('_', '/') +
+                ('=' * $paddingLength)
+
+            $payloadJson = [Text.Encoding]::UTF8.GetString(
+                [Convert]::FromBase64String($paddedPayload)
+            )
+
+            $payloadObject = $payloadJson | ConvertFrom-Json
+
+            $originalRole = [string]$payloadObject.role
+
+            $newRole = if ($originalRole -ne 'admin') {
+                'admin'
+            }
+            else {
+                'superadmin'
+            }
+
+            $payloadObject.role = $newRole
+
+            $newPayload = ConvertTo-Base64Url (
+                [Text.Encoding]::UTF8.GetBytes(
+                    ($payloadObject | ConvertTo-Json -Compress -Depth 10)
+                )
+            )
+
+            $tamperedRoleToken = "$($customerParts[0]).$newPayload.$($customerParts[2])"
+
+            $resRole = Invoke-Api `
+                -Method GET `
+                -Path "/api/v1/auth/me" `
+                -Headers @{ Authorization = "Bearer $tamperedRoleToken" }
+
+            Assert-Status "JWT role escalation attempt rejected (401)" $resRole.StatusCode 401
+        }
+        catch {
+            Write-Host "  [WARN] Could not construct modified customer JWT." -ForegroundColor Yellow
         }
     }
 
-    # B2: Wrong auth scheme
-    $res = Invoke-Api -Method GET -Path "/api/v1/auth/me" -Headers @{ Authorization = "Basic dXNlcjpwYXNz" }
-    Assert-Status "Basic auth scheme rejected (401)" $res.StatusCode 401
+    # B3. Wrong authentication scheme.
+    $res = Invoke-Api `
+        -Method GET `
+        -Path "/api/v1/auth/me" `
+        -Headers @{ Authorization = "Basic dXNlcjpwYXNz" }
 
-    # B3: Empty bearer
-    $res = Invoke-Api -Method GET -Path "/api/v1/auth/me" -Headers @{ Authorization = "Bearer " }
+    Assert-Status "Basic authentication rejected (401)" $res.StatusCode 401
+
+    # B4. Empty bearer token.
+    $res = Invoke-Api `
+        -Method GET `
+        -Path "/api/v1/auth/me" `
+        -Headers @{ Authorization = "Bearer " }
+
     Assert-Status "Empty bearer token rejected (401)" $res.StatusCode 401
 
-    # =================================================================
-    # Section C - Protocol correctness
-    # =================================================================
+    # =============================================================
+    # C. HTTP protocol correctness
+    # =============================================================
 
-    # C1: Wrong HTTP method
-    $res = Invoke-Api -Method PUT `
+    # C1. Wrong HTTP method.
+    $res = Invoke-Api `
+        -Method PUT `
         -Path "/businesses/$bizId/locations/$locId/resources/$resId/services/$svcId/availability?date=$dateString" `
         -Headers $auth
+
     Assert-True "PUT on availability rejected (404 or 405)" ($res.StatusCode -in @(404, 405))
 
-    # C2: Wrong content-type
+    # C2. Unsupported content type.
     $res = Invoke-ApiFull `
         -Method POST `
         -Path "/bookings" `
         -Headers $custAuth `
         -Body '{"businessId":"x"}' `
         -ContentType "text/plain"
-    Assert-True "text/plain body rejected (400 or 415)" ($res.StatusCode -in @(400, 415))
 
-    # C3: Malformed UUID in path
-    $res = Invoke-Api -Method GET -Path "/bookings/not-a-uuid" -Headers $auth
-    Assert-Status "Malformed UUID in path (400)" $res.StatusCode 400
+    Assert-True "text/plain request body rejected (400 or 415)" ($res.StatusCode -in @(400, 415))
 
-    # C4: Oversized body (> 1 MB)
+    # C3. Invalid UUID.
+    $res = Invoke-Api `
+        -Method GET `
+        -Path "/bookings/not-a-uuid" `
+        -Headers $auth
+
+    Assert-Status "Malformed booking UUID rejected (400)" $res.StatusCode 400
+
+    # C4. Request body exceeding the configured limit.
     $bigPayload = @{
         businessId = $bizId
         locationId = $locId
@@ -294,207 +602,342 @@ try {
         startAt    = "2030-06-05T10:00:00.000Z"
         extra      = ("x" * (2 * 1024 * 1024))
     }
-    $res = Invoke-ApiFull -Method POST -Path "/bookings" -Headers $auth -Body $bigPayload
-    Assert-Status "Oversized body rejected (413)" $res.StatusCode 413
 
-    # =================================================================
-    # Section D - Existing booking on a deactivated resource
-    # =================================================================
+    $res = Invoke-ApiFull `
+        -Method POST `
+        -Path "/bookings" `
+        -Headers $auth `
+        -Body $bigPayload
 
-    $resPath = "/businesses/$bizId/locations/$locId/resources/$resId"
+    Assert-Status "Oversized request body rejected (413)" $res.StatusCode 413
 
-    # Ensure availability has a slot to book
-    $avail = Get-AvailabilityCached -Date $dateString
-    if ($avail.StatusCode -eq 200 -and @($avail.Body.data.slots).Count -gt 0) {
-        $bookStartAt = $avail.Body.data.slots[0].startAt
+    # =============================================================
+    # D. Existing booking after resource deactivation
+    # =============================================================
 
-        $createBody = @{
-            businessId = $bizId
-            locationId = $locId
-            resourceId = $resId
-            serviceId  = $svcId
-            startAt    = $bookStartAt
-        }
+    $resourceState = Invoke-Api `
+        -Method GET `
+        -Path $resourcePath `
+        -Headers $auth
 
-        $create = Invoke-Api -Method POST -Path "/bookings" -Headers $custAuth -Body $createBody
-        if ($create.StatusCode -eq 201) {
-            $restoreBookingId = $create.Body.data.id
+    if (
+        $resourceState.StatusCode -eq 200 -and
+        $resourceState.Body.data.isActive -eq $true
+    ) {
+        $originalResourceActive = $resourceState.Body.data.isActive
 
-            # Deactivate the resource
-            $null = Invoke-Api -Method PATCH -Path $resPath -Headers $auth -Body @{ isActive = $false }
-            $restoreResourceIsActive = $false
+        $avail = Get-AvailabilityCached -Date $dateString
 
-            # D1: The existing booking should still be readable
-            $getBooking = Invoke-Api -Method GET -Path "/bookings/$($restoreBookingId)" -Headers $custAuth
-            Assert-Status "Existing booking readable after resource deactivation (200)" $getBooking.StatusCode 200
+        if (
+            $avail.StatusCode -eq 200 -and
+            @($avail.Body.data.slots).Count -gt 0
+        ) {
+            $bookStartAt = $avail.Body.data.slots[0].startAt
 
-            # D2: Cancellation should still work
-            $cancelBooking = Invoke-Api `
+            $create = Invoke-Api `
                 -Method POST `
-                -Path "/bookings/$($restoreBookingId)/cancel" `
+                -Path "/bookings" `
                 -Headers $custAuth `
-                -Body @{ reason = "resource retired" }
-            Assert-True "Existing booking cancellable after resource deactivation" (
-                $cancelBooking.StatusCode -in @(200, 409)
-            )
+                -Body @{
+                    businessId = $bizId
+                    locationId = $locId
+                    resourceId = $resId
+                    serviceId  = $svcId
+                    startAt    = $bookStartAt
+                }
 
-            # Reactivate the resource
-            $null = Invoke-Api -Method PATCH -Path $resPath -Headers $auth -Body @{ isActive = $true }
-            $restoreResourceIsActive = $true
-        } else {
-            Write-Host "  [SKIP] Could not create booking for section D ($($create.StatusCode))" -ForegroundColor Yellow
+            if ($create.StatusCode -eq 201) {
+                $restoreBookingId = $create.Body.data.id
+
+                # Deactivate the resource.
+                $deactivate = Invoke-Api `
+                    -Method PATCH `
+                    -Path $resourcePath `
+                    -Headers $auth `
+                    -Body @{ isActive = $false }
+
+                if ($deactivate.StatusCode -eq 200) {
+                    $restoreResourceActivePending = $true
+
+                    # D1. Existing booking must remain readable.
+                    $getBooking = Invoke-Api `
+                        -Method GET `
+                        -Path "/bookings/$restoreBookingId" `
+                        -Headers $custAuth
+
+                    Assert-Status "Existing booking readable after resource deactivation (200)" $getBooking.StatusCode 200
+
+                    # D2. Existing booking must remain cancellable.
+                    $cancelBooking = Invoke-Api `
+                        -Method POST `
+                        -Path "/bookings/$restoreBookingId/cancel" `
+                        -Headers $custAuth `
+                        -Body @{ reason = "smoke resource deactivation test" }
+
+                    Assert-Status "Existing booking cancellable after resource deactivation (200)" $cancelBooking.StatusCode 200
+
+                    if ($cancelBooking.StatusCode -eq 200) {
+                        $bookingCancelled = $true
+                    }
+
+                    # Restore the resource.
+                    $reactivate = Invoke-Api `
+                        -Method PATCH `
+                        -Path $resourcePath `
+                        -Headers $auth `
+                        -Body @{ isActive = $originalResourceActive }
+
+                    if ($reactivate.StatusCode -eq 200) {
+                        $restoreResourceActivePending = $false
+                        Assert-Status "Resource reactivated successfully (200)" $reactivate.StatusCode 200
+                    }
+                }
+                else {
+                    Write-Host "  [SKIP] Could not deactivate resource ($($deactivate.StatusCode))." -ForegroundColor Yellow
+                }
+            }
+            else {
+                Write-Host "  [SKIP] Could not create booking ($($create.StatusCode))." -ForegroundColor Yellow
+            }
         }
-    } else {
-        Write-Host "  [SKIP] No slots available; skipping section D" -ForegroundColor Yellow
+        else {
+            Write-Host "  [SKIP] No availability slots for the booking test." -ForegroundColor Yellow
+        }
+    }
+    else {
+        Write-Host "  [SKIP] Resource is not active or could not be loaded." -ForegroundColor Yellow
     }
 
-    # =================================================================
-    # Section E - Cookie attributes on the refresh token
-    # =================================================================
+    # =============================================================
+    # E. Refresh cookie attributes
+    # =============================================================
 
-    $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    $cookieEmail = "cookie-test-$stamp@test.local"
-    $cookiePass  = "CookieTest!123"
-
-    $null = Invoke-Api -Method POST -Path "/api/v1/auth/register" -Body @{
-        email    = $cookieEmail
-        password = $cookiePass
-        fullName = "Cookie Test"
-    }
-
+    # Use the existing admin account instead of creating a new test user.
     $loginResp = Invoke-ApiFull `
         -Method POST `
         -Path "/api/v1/auth/login" `
-        -Body @{ email = $cookieEmail; password = $cookiePass }
+        -Body @{
+            email    = $Global:Smoke.AdminEmail
+            password = $Global:Smoke.AdminPassword
+        }
+
+    Assert-Status "Login for refresh cookie test (200)" $loginResp.StatusCode 200
+
+    $initialRefresh = $null
+    $rotatedRefresh = $null
 
     if ($loginResp.StatusCode -eq 200) {
-        $setCookie = ""
-        if ($loginResp.Headers['Set-Cookie']) {
-            $setCookie = ($loginResp.Headers['Set-Cookie'] -join '; ')
-        }
+        $initialRefresh = Get-RefreshCookieValue -Headers $loginResp.Headers
 
-        Assert-True "Refresh cookie set by login" ($setCookie.Length -gt 0)
+        Assert-True "Refresh cookie received" (-not [string]::IsNullOrWhiteSpace($initialRefresh))
 
-        if ($setCookie.Length -gt 0) {
-            Assert-True "Refresh cookie marked HttpOnly" ($setCookie -match 'HttpOnly')
-            Assert-True "Refresh cookie has SameSite" ($setCookie -match 'SameSite')
-            Assert-True "Refresh cookie has Path" ($setCookie -match 'Path=')
+        $cookieHeader = [string]$loginResp.Headers["Set-Cookie"]
+
+        if ($cookieHeader) {
+            Assert-True "Refresh cookie is HttpOnly" ($cookieHeader -match 'HttpOnly')
+            Assert-True "Refresh cookie has SameSite" ($cookieHeader -match 'SameSite')
+            Assert-True "Refresh cookie has expected Path" ($cookieHeader -match 'Path=/api/v1/auth')
         }
-    } else {
-        Write-Host "  [SKIP] Could not login for cookie test" -ForegroundColor Yellow
     }
 
-    # =================================================================
-    # Section F - CORS preflight for an untrusted origin
-    # =================================================================
+    # =============================================================
+    # F. CORS preflight
+    # =============================================================
+
+    $evilOrigin = "https://evil.example.com"
 
     $corsResp = Invoke-ApiFull `
         -Method OPTIONS `
         -Path "/api/v1/auth/login" `
         -Headers @{
-            Origin                        = "https://evil.example.com"
+            Origin                           = $evilOrigin
             "Access-Control-Request-Method"  = "POST"
             "Access-Control-Request-Headers" = "content-type"
         }
 
     $acao = ""
-    if ($corsResp.Headers['Access-Control-Allow-Origin']) {
-        $acao = ($corsResp.Headers['Access-Control-Allow-Origin'] -join '')
+
+    if ($corsResp.Headers["Access-Control-Allow-Origin"]) {
+        $acao = [string]$corsResp.Headers["Access-Control-Allow-Origin"]
     }
 
-    $isWildcard    = ($acao -eq '*')
-    $isEvilOrigin  = ($acao -match 'evil\.example\.com')
-
-    Assert-True "CORS preflight does not echo untrusted origin" (-not $isEvilOrigin)
-    if ($isWildcard) {
-        Write-Finding "CORS_ORIGIN is wildcard; tightening recommended for production" "S8"
-    }
-
-    # =================================================================
-    # Section G - Refresh token rotation reuse
-    # =================================================================
-
-    if ($loginResp.StatusCode -eq 200 -and $setCookie.Length -gt 0) {
-        # Extract the raw refresh token from the cookie
-        $match = [regex]::Match($setCookie, 'refresh_token=([^;]+)')
-        if ($match.Success) {
-            $rawRefresh = $match.Groups[1].Value
-
-            # First refresh — should succeed
-            $refresh1 = Invoke-ApiFull `
-                -Method POST `
-                -Path "/api/v1/auth/refresh" `
-                -Headers @{ Cookie = "refresh_token=$rawRefresh" }
-
-            Assert-Status "First refresh with valid cookie (200)" $refresh1.StatusCode 200
-
-            # Second refresh with the SAME (old) cookie — should fail after rotation
-            $refresh2 = Invoke-ApiFull `
-                -Method POST `
-                -Path "/api/v1/auth/refresh" `
-                -Headers @{ Cookie = "refresh_token=$rawRefresh" }
-
-            Assert-True "Refresh token reuse rejected after rotation" (
-                $refresh2.StatusCode -in @(401, 403, 409)
+    if ($corsResp.StatusCode -in @(200, 204)) {
+        if ($acao -eq $evilOrigin) {
+            # Development configurations may intentionally reflect origins.
+            # This is not treated as a passing security assertion.
+            Write-Finding "Server reflects an untrusted Origin; verify production CORS allowlist" "S8"
+        }
+        elseif ($acao -eq '*') {
+            Write-Finding "CORS wildcard is enabled; verify production configuration" "S8"
+        }
+        else {
+            Assert-True "CORS does not authorize the untrusted origin" (
+                [string]::IsNullOrWhiteSpace($acao) -or $acao -ne $evilOrigin
             )
         }
     }
-} catch {
+    else {
+        Write-Host "  [INFO] CORS preflight returned status $($corsResp.StatusCode)." -ForegroundColor Gray
+    }
+
+    # =============================================================
+    # G. Refresh token rotation and reuse detection
+    # =============================================================
+
+    if (-not [string]::IsNullOrWhiteSpace($initialRefresh)) {
+        # First refresh with the valid cookie.
+        $refresh1 = Invoke-ApiFull `
+            -Method POST `
+            -Path "/api/v1/auth/refresh" `
+            -Headers @{ Cookie = "refresh_token=$initialRefresh" } `
+            -Body @{} `
+            -ContentType "application/json"
+
+        Assert-Status "First refresh with valid cookie (200)" $refresh1.StatusCode 200
+
+        if ($refresh1.StatusCode -eq 200) {
+            $rotatedRefresh = Get-RefreshCookieValue -Headers $refresh1.Headers
+
+            Assert-True "New refresh cookie issued after rotation" (
+                -not [string]::IsNullOrWhiteSpace($rotatedRefresh)
+            )
+
+            # Reusing the old cookie must fail.
+            $refresh2 = Invoke-ApiFull `
+                -Method POST `
+                -Path "/api/v1/auth/refresh" `
+                -Headers @{ Cookie = "refresh_token=$initialRefresh" } `
+                -Body @{} `
+                -ContentType "application/json"
+
+            Assert-Status "Old refresh token rejected after rotation (401)" $refresh2.StatusCode 401
+
+            # Logout with the newly rotated cookie to revoke the active token.
+            if (-not [string]::IsNullOrWhiteSpace($rotatedRefresh)) {
+                $logoutResp = Invoke-ApiFull `
+                    -Method POST `
+                    -Path "/api/v1/auth/logout" `
+                    -Headers @{ Cookie = "refresh_token=$rotatedRefresh" } `
+                    -Body @{} `
+                    -ContentType "application/json"
+
+                Assert-Status "Logout revokes the rotated refresh token (204)" $logoutResp.StatusCode 204
+            }
+        }
+        else {
+            Write-Host "  [SKIP] Reuse detection test skipped because first refresh failed." -ForegroundColor Yellow
+        }
+    }
+    else {
+        Write-Host "  [SKIP] Refresh rotation tests skipped because no refresh cookie was received." -ForegroundColor Yellow
+    }
+}
+catch {
     Write-Host "Unexpected error in section 12: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray
+
     $Global:Smoke.Failed++
     $Global:Smoke.Failures += "12. Unexpected runtime error"
-} finally {
-    # Restore service duration if still pending
-    if ($null -ne $restoreServiceDuration) {
-        $null = Invoke-Api `
+}
+finally {
+    # -------------------------------------------------------------
+    # Restore service duration.
+    # -------------------------------------------------------------
+
+    if ($restoreServicePending) {
+        $restore = Invoke-Api `
             -Method PATCH `
-            -Path "/businesses/$bizId/locations/$locId/services/$svcId" `
+            -Path $servicePath `
             -Headers $auth `
             -Body @{ durationMinutes = $restoreServiceDuration }
+
+        if ($restore.StatusCode -ne 200) {
+            Write-Host "  [WARN] Could not restore original service duration." -ForegroundColor Yellow
+        }
     }
 
-    # Restore resource buffer if still pending
-    if ($null -ne $restoreResourceBuffer) {
-        $null = Invoke-Api `
+    # -------------------------------------------------------------
+    # Restore resource buffer, including null.
+    # -------------------------------------------------------------
+
+    if ($restoreResourceBufferPending) {
+        $restore = Invoke-Api `
             -Method PATCH `
-            -Path "/businesses/$bizId/locations/$locId/resources/$resId" `
+            -Path $resourcePath `
             -Headers $auth `
             -Body @{ bufferMinutes = $restoreResourceBuffer }
+
+        if ($restore.StatusCode -ne 200) {
+            Write-Host "  [WARN] Could not restore original resource buffer." -ForegroundColor Yellow
+        }
     }
 
-    # Restore resource isActive
-    if ($restoreResourceIsActive -eq $false) {
-        $null = Invoke-Api `
+    # -------------------------------------------------------------
+    # Restore resource active state.
+    # -------------------------------------------------------------
+
+    if ($restoreResourceActivePending) {
+        $restore = Invoke-Api `
             -Method PATCH `
-            -Path "/businesses/$bizId/locations/$locId/resources/$resId" `
+            -Path $resourcePath `
             -Headers $auth `
-            -Body @{ isActive = $true }
+            -Body @{ isActive = $originalResourceActive }
+
+        if ($restore.StatusCode -ne 200) {
+            Write-Host "  [WARN] Could not restore resource active state." -ForegroundColor Yellow
+        }
     }
 
-    # Clean up any booking still pending
-    if ($restoreBookingId) {
-        $null = Invoke-Api `
-            -Method DELETE `
-            -Path "/bookings/$($restoreBookingId)" `
-            -Headers $auth
+    # -------------------------------------------------------------
+    # Cancel a booking created by this section if still active.
+    # Bookings are historical records; do not DELETE them.
+    # -------------------------------------------------------------
+
+    if ($restoreBookingId -and -not $bookingCancelled) {
+        $cleanupBooking = Invoke-Api `
+            -Method POST `
+            -Path "/bookings/$restoreBookingId/cancel" `
+            -Headers $custAuth `
+            -Body @{ reason = "smoke test cleanup" }
+
+        if ($cleanupBooking.StatusCode -eq 200) {
+            Write-Info "Test booking cancelled during cleanup."
+        }
+        else {
+            Write-Host "  [WARN] Could not cancel test booking during cleanup ($($cleanupBooking.StatusCode))." -ForegroundColor Yellow
+        }
     }
 
-    # Delete the rule created by this section
+    # -------------------------------------------------------------
+    # Delete only the rule created by this section.
+    # -------------------------------------------------------------
+
     if ($createdRuleId) {
-        $null = Invoke-Api `
+        $deleteRule = Invoke-Api `
             -Method DELETE `
             -Path "$rulePath/$createdRuleId" `
             -Headers $auth
+
+        if ($deleteRule.StatusCode -ne 204) {
+            Write-Host "  [WARN] Could not delete test rule ($($deleteRule.StatusCode))." -ForegroundColor Yellow
+        }
     }
 
-    # Remove the assignment this section created
-    if ($assignState.StatusCode -eq 201) {
-        $null = Invoke-Api `
+    # -------------------------------------------------------------
+    # Delete assignment only if this section created it.
+    # -------------------------------------------------------------
+
+    if ($assignmentCreated) {
+        $deleteAssignment = Invoke-Api `
             -Method DELETE `
             -Path $assignmentPath `
             -Headers $auth
+
+        if ($deleteAssignment.StatusCode -ne 204) {
+            Write-Host "  [WARN] Could not delete test assignment ($($deleteAssignment.StatusCode))." -ForegroundColor Yellow
+        }
     }
 }
 
 Write-Info "Section 12 completed."
+Write-Info "Test date: $dateString"

@@ -10,7 +10,6 @@ describe('API — health and info endpoints', () => {
     app = await buildApp();
     await app.ready();
 
-    // Ensure Redis is actually connected before running /ready checks.
     const { redis } = await import('@reservio/redis');
     if (redis.status !== 'ready') {
       await new Promise<void>((resolve) => {

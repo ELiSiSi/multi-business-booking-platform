@@ -33,7 +33,7 @@ export async function registerAvailabilityModule(
   const resourceRepository = new ResourceRepository();
 
   const availabilityRepository = new AvailabilityRepository();
-  const availabilityCache = new AvailabilityCache();
+const availabilityCache = new AvailabilityCache(app.log);
   const availabilityRuleRepository = new AvailabilityRuleRepository();
   const availabilityExceptionRepository =
     new AvailabilityExceptionRepository();

@@ -3,9 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeRedis, redis } from '../src/index.js';
 
 describe('redis client', () => {
-  // ─────────────────────────────────────────────────────────
-  // Setup / teardown
-  // ─────────────────────────────────────────────────────────
 
   beforeAll(async () => {
     // Make sure the connection is established before tests run
@@ -20,9 +17,6 @@ describe('redis client', () => {
     }
   });
 
-  // ─────────────────────────────────────────────────────────
-  // Connection
-  // ─────────────────────────────────────────────────────────
 
   it('connects to Redis and responds to PING', async () => {
     const response = await redis.ping();
@@ -33,9 +27,6 @@ describe('redis client', () => {
     expect(redis.status).toBe('ready');
   });
 
-  // ─────────────────────────────────────────────────────────
-  // Basic commands
-  // ─────────────────────────────────────────────────────────
 
   it('sets and gets a string value', async () => {
     await redis.set('test:greeting', 'hello');
@@ -65,10 +56,6 @@ describe('redis client', () => {
     expect(await redis.exists('test:exists')).toBe(0);
   });
 
-  // ─────────────────────────────────────────────────────────
-  // JSON values (how we'll use it for slot cache)
-  // ─────────────────────────────────────────────────────────
-
   it('stores and retrieves JSON', async () => {
     const payload = {
       slots: [
@@ -85,9 +72,6 @@ describe('redis client', () => {
     expect(parsed).toEqual(payload);
   });
 
-  // ─────────────────────────────────────────────────────────
-  // TTL
-  // ─────────────────────────────────────────────────────────
 
   it('supports TTL (EX)', async () => {
     await redis.set('test:ttl', 'value', 'EX', 60);
@@ -101,9 +85,6 @@ describe('redis client', () => {
     expect(ttl).toBe(-2);
   });
 
-  // ─────────────────────────────────────────────────────────
-  // Multiple keys
-  // ─────────────────────────────────────────────────────────
 
   it('sets and gets multiple keys with MSET / MGET', async () => {
     await redis.mset('test:a', '1', 'test:b', '2', 'test:c', '3');
@@ -141,9 +122,6 @@ describe('redis client', () => {
     expect(keys).toContain('test:scan:3');
   });
 
-  // ─────────────────────────────────────────────────────────
-  // Cleanup
-  // ─────────────────────────────────────────────────────────
 
   it('removes all test keys after cleanup', async () => {
     const keys = await redis.keys('test:*');
