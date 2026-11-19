@@ -9,7 +9,6 @@ import { advisoryLockIdFromResource } from './_lock.js';
 import {
   BookingContextNotFoundError,
   InvalidBookingTimeError,
-  ServiceResourceNotAssignedError,
   SlotUnavailableError,
   StartInPastError,
 } from './booking.errors.js';
@@ -147,8 +146,10 @@ export class CreateBookingUseCase {
         },
         business: {
           id: context.business.id,
-          slotGranularityMinutes: context.business.slotGranularityMinutes,
-          defaultBufferMinutes: context.business.defaultBufferMinutes,
+          slotGranularityMinutes:
+            context.business.slotGranularityMinutes,
+          defaultBufferMinutes:
+            context.business.defaultBufferMinutes,
         },
         rules,
         exceptions,
@@ -166,80 +167,56 @@ export class CreateBookingUseCase {
         throw new SlotUnavailableError();
       }
 
-      // Advisory lock — scoped to the tx.
+      // Advisory lock — scoped to the transaction.
       const lockId = advisoryLockIdFromResource(input.resourceId);
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockId}::bigint)`;
 
-      // Re-fetch context using tx (post-lock) to guarantee consistency.
-      const location = await tx.location.findFirst({
-        where: { id: input.locationId, businessId: input.businessId },
-        include: { business: true },
-      });
+      // Revalidate the complete catalog context after acquiring the lock.
+      const lockedContext =
+        await this.availabilityRepository.loadCatalogContext(
+          input.businessId,
+          input.locationId,
+          input.resourceId,
+          input.serviceId,
+          tx,
+        );
 
-      if (!location) {
+      if (!lockedContext) {
         throw new BookingContextNotFoundError();
-      }
-
-      const resource = await tx.resource.findFirst({
-        where: { id: input.resourceId, locationId: location.id },
-      });
-
-      if (!resource || !resource.isActive) {
-        throw new BookingContextNotFoundError();
-      }
-
-      const service = await tx.service.findFirst({
-        where: { id: input.serviceId, locationId: location.id },
-      });
-
-      if (!service || !service.isActive) {
-        throw new BookingContextNotFoundError();
-      }
-
-      const assignment = await tx.serviceResource.findUnique({
-        where: {
-          serviceId_resourceId: {
-            serviceId: service.id,
-            resourceId: resource.id,
-          },
-        },
-      });
-
-      if (!assignment) {
-        throw new ServiceResourceNotAssignedError();
       }
 
       const endAt = new Date(
-        startAt.getTime() + service.durationMinutes * 60_000,
+        startAt.getTime() +
+          lockedContext.service.durationMinutes * 60_000,
       );
 
       const bufferMinutes =
-        resource.bufferMinutes ?? location.business.defaultBufferMinutes;
+        lockedContext.resource.bufferMinutes ??
+        lockedContext.business.defaultBufferMinutes;
 
-      // Snapshot the pending expiration window on the booking itself,
-      // as required by the design (Section 6 §7). Changing
-      // Business.pendingTimeoutMinutes later must NOT retroactively
-      // affect bookings that were already created.
+      // Snapshot the pending expiration window on the booking itself.
+      // Changing Business.pendingTimeoutMinutes later must NOT
+      // retroactively affect bookings that were already created.
       const createdAt = new Date();
 
       const pendingExpiresAt = new Date(
         createdAt.getTime() +
-          location.business.pendingTimeoutMinutes * 60_000,
+          lockedContext.business.pendingTimeoutMinutes * 60_000,
       );
 
       return tx.booking.create({
         data: {
-          businessId: location.business.id,
-          locationId: location.id,
-          resourceId: resource.id,
-          serviceId: service.id,
+          businessId: lockedContext.business.id,
+          locationId: lockedContext.location.id,
+          resourceId: lockedContext.resource.id,
+          serviceId: lockedContext.service.id,
           customerId: input.actorId,
           startAt,
           endAt,
-          durationMinutes: service.durationMinutes,
+          durationMinutes: lockedContext.service.durationMinutes,
           bufferMinutes,
-          priceCents: service.priceCents,
-          currency: service.currency,
+          priceCents: lockedContext.service.priceCents,
+          currency: lockedContext.service.currency,
           createdAt,
           pendingExpiresAt,
         },

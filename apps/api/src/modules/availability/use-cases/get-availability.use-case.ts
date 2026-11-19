@@ -53,6 +53,19 @@ export class GetAvailabilityUseCase {
       throw new InvalidDateError(input.date);
     }
 
+    // Validate the catalog context before reading cached availability.
+    const context = await this.availabilityRepository.loadCatalogContext(
+      input.businessId,
+      input.locationId,
+      input.resourceId,
+      input.serviceId,
+    );
+
+    if (!context) {
+      throw new AvailabilityContextNotFoundError();
+    }
+
+    // Only active and valid catalog entities can use cached availability.
     const cached = await this.availabilityCache.get(
       input.businessId,
       input.resourceId,
@@ -70,17 +83,6 @@ export class GetAvailabilityUseCase {
         })),
         cached: true,
       };
-    }
-
-    const context = await this.availabilityRepository.loadCatalogContext(
-      input.businessId,
-      input.locationId,
-      input.resourceId,
-      input.serviceId,
-    );
-
-    if (!context) {
-      throw new AvailabilityContextNotFoundError();
     }
 
     const timezone = resolveTimezone(context);

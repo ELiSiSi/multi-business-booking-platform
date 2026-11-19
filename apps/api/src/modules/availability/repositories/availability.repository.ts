@@ -15,6 +15,7 @@ export interface CatalogContext {
     timezone: string;
     slotGranularityMinutes: number;
     defaultBufferMinutes: number;
+    pendingTimeoutMinutes: number;
   };
   location: {
     id: string;
@@ -27,6 +28,8 @@ export interface CatalogContext {
   service: {
     id: string;
     durationMinutes: number;
+    priceCents: number;
+    currency: string;
   };
 }
 
@@ -43,30 +46,64 @@ export class AvailabilityRepository {
     const client: DbClient = tx ?? prisma;
 
     const location = await client.location.findFirst({
-      where: { id: locationId, businessId },
-      include: { business: true },
+      where: {
+        id: locationId,
+        businessId,
+        isActive: true,
+        business: {
+          is: {
+            status: 'ACTIVE',
+          },
+        },
+      },
+      include: {
+        business: true,
+      },
     });
 
     if (!location) return null;
 
     const resource = await client.resource.findFirst({
-      where: { id: resourceId, locationId },
+      where: {
+        id: resourceId,
+        locationId,
+        isActive: true,
+      },
     });
 
     if (!resource) return null;
 
     const service = await client.service.findFirst({
-      where: { id: serviceId, locationId },
+      where: {
+        id: serviceId,
+        locationId,
+        isActive: true,
+      },
     });
 
     if (!service) return null;
+
+    const assignment = await client.serviceResource.findUnique({
+      where: {
+        serviceId_resourceId: {
+          serviceId: service.id,
+          resourceId: resource.id,
+        },
+      },
+    });
+
+    if (!assignment) return null;
 
     return {
       business: {
         id: location.business.id,
         timezone: location.business.timezone,
-        slotGranularityMinutes: location.business.slotGranularityMinutes,
-        defaultBufferMinutes: location.business.defaultBufferMinutes,
+        slotGranularityMinutes:
+          location.business.slotGranularityMinutes,
+        defaultBufferMinutes:
+          location.business.defaultBufferMinutes,
+        pendingTimeoutMinutes:
+          location.business.pendingTimeoutMinutes,
       },
       location: {
         id: location.id,
@@ -79,6 +116,8 @@ export class AvailabilityRepository {
       service: {
         id: service.id,
         durationMinutes: service.durationMinutes,
+        priceCents: service.priceCents,
+        currency: service.currency,
       },
     };
   }
