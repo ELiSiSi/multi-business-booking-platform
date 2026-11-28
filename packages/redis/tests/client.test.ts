@@ -5,13 +5,32 @@ import { closeRedis, redis } from '../src/index.js';
 describe('redis client', () => {
 
   beforeAll(async () => {
-    // Make sure the connection is established before tests run
-    await redis.ping();
-  });
+    if (redis.status === 'ready') return;
+
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        redis.off('ready', onReady);
+        reject(
+          new Error(
+            `Redis did not become ready. Current status: ${redis.status}`,
+          ),
+        );
+      }, 10_000);
+
+      const onReady = () => {
+        clearTimeout(timeout);
+        resolve();
+      };
+
+      redis.once('ready', onReady);
+    });
+  }, 15_000);
 
   afterAll(async () => {
-    // Clean up any leftover test keys before closing
+    if (redis.status !== 'ready') return;
+
     const keys = await redis.keys('test:*');
+
     if (keys.length > 0) {
       await redis.del(...keys);
     }
