@@ -1,4 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import rateLimit from '@fastify/rate-limit';
+
+import { redis } from '@reservio/redis';
 
 import registerAuth from './plugins/auth.js';
 import registerCookie from './plugins/cookie.js';
@@ -11,7 +14,14 @@ import { registerCatalogModule } from './modules/catalog/index.js';
 import { registerAvailabilityModule } from './modules/availability/index.js';
 import { registerBookingModule } from './modules/bookings/index.js';
 
-export async function buildApp(): Promise<FastifyInstance> {
+interface BuildAppOptions {
+  enableRateLimitInTests?: boolean;
+  rateLimitNamespace?: string;
+}
+
+export async function buildApp(
+  options: BuildAppOptions = {},
+): Promise<FastifyInstance> {
   const app = Fastify({
     logger:
       process.env.VITEST === 'true'
@@ -44,6 +54,37 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerCors(app);
   await registerCookie(app);
   await registerAuth(app);
+
+  await app.register(rateLimit, {
+    global: false,
+    redis,
+    hook: 'preHandler',
+    keyGenerator: (request) => request.actor?.userId ?? request.ip,
+    nameSpace:
+      options.rateLimitNamespace ?? 'reservio:api:rate-limit:',
+    skipOnError: true,
+    allowList: () =>
+      process.env.VITEST === 'true' &&
+      options.enableRateLimitInTests !== true,
+    errorResponseBuilder: (_request, context) => ({
+      statusCode: 429,
+      code: 'RATE_LIMIT_EXCEEDED',
+      message: `Too many requests. Retry after ${context.after}.`,
+      retryAfter: Math.max(1, Math.ceil(context.ttl / 1000)),
+    }),
+    onExceeded: (request) => {
+      request.log.warn(
+        {
+          ip: request.ip,
+          userId: request.actor?.userId,
+          method: request.method,
+          route: request.routeOptions.url,
+        },
+        'Rate limit exceeded',
+      );
+    },
+  });
+
   await registerSwagger(app);
   await registerErrorHandler(app);
   await registerHealth(app);

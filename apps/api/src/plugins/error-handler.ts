@@ -1,10 +1,9 @@
-﻿import fp from 'fastify-plugin';
+import fp from 'fastify-plugin';
 import { isAppError } from '@reservio/shared';
 
 export default fp(
   async (app) => {
     app.setErrorHandler((error, request, reply) => {
-      
       if (isAppError(error)) {
         const logLevel = error.httpStatus >= 500 ? 'error' : 'warn';
 
@@ -22,18 +21,52 @@ export default fp(
           error: {
             code: error.code,
             message: error.message,
-            ...(error.details !== undefined && { details: error.details }),
+            ...(error.details !== undefined && {
+              details: error.details,
+            }),
           },
         });
       }
 
-      
       const fastifyError = error as Error & {
         validation?: unknown;
         statusCode?: number;
+        code?: string;
+        retryAfter?: number;
       };
 
-      
+      if (
+        fastifyError.statusCode === 429 &&
+        fastifyError.code === 'RATE_LIMIT_EXCEEDED'
+      ) {
+        const retryAfter = fastifyError.retryAfter;
+
+        if (typeof retryAfter === 'number') {
+          reply.header('Retry-After', String(retryAfter));
+        }
+
+        request.log.warn(
+          {
+            code: fastifyError.code,
+            httpStatus: 429,
+            retryAfter,
+            ip: request.ip,
+            userId: request.actor?.userId,
+            method: request.method,
+            route: request.routeOptions.url,
+          },
+          'Rate limit exceeded',
+        );
+
+        return reply.code(429).send({
+          error: {
+            code: 'RATE_LIMIT_EXCEEDED',
+            message: fastifyError.message,
+            retryAfter,
+          },
+        });
+      }
+
       if (fastifyError.validation) {
         request.log.warn(
           { err: fastifyError, validation: fastifyError.validation },
@@ -49,7 +82,6 @@ export default fp(
         });
       }
 
-      
       if (
         fastifyError.statusCode !== undefined &&
         fastifyError.statusCode >= 400 &&
@@ -65,7 +97,6 @@ export default fp(
         });
       }
 
-      
       request.log.error({ err: fastifyError }, 'Unhandled error');
 
       return reply.code(500).send({

@@ -3,10 +3,13 @@ import fp from 'fastify-plugin';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { loadEnv } from '@reservio/config';
+import { prisma } from '@reservio/database';
+
 import {
   ForbiddenError,
   UnauthenticatedError,
 } from '../modules/identity/use-cases/identity.errors.js';
+
 import type { Actor, Role } from '../modules/identity/use-cases/_support.js';
 
 declare module 'fastify' {
@@ -15,10 +18,12 @@ declare module 'fastify' {
       request: FastifyRequest,
       reply: FastifyReply,
     ) => Promise<void>;
+
     requireRole: (
       role: Role,
     ) => (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
   }
+
   interface FastifyRequest {
     actor: Actor;
   }
@@ -49,12 +54,42 @@ export default fp(
     app.decorate(
       'authenticate',
       async (request: FastifyRequest, _reply: FastifyReply) => {
+        let payload: { sub: string };
+
+        // Step 1: Verify the JWT.
+        // Only JWT verification errors are converted to 401.
         try {
-          const payload = await request.jwtVerify<{ sub: string; role: Role }>();
-          request.actor = { userId: payload.sub, role: payload.role };
+          payload = await request.jwtVerify<{ sub: string }>();
         } catch {
           throw new UnauthenticatedError();
         }
+
+        const userId = payload.sub;
+
+        if (typeof userId !== 'string' || userId.length === 0) {
+          throw new UnauthenticatedError();
+        }
+
+        // Step 2: Load the current account state from PostgreSQL.
+        // Database errors intentionally propagate to the global 500 handler.
+        const user = await prisma.user.findUnique({
+          where: { id: userId },
+          select: {
+            role: true,
+            status: true,
+          },
+        });
+
+        // Step 3: Reject missing or suspended accounts.
+        if (!user || user.status !== 'ACTIVE') {
+          throw new UnauthenticatedError();
+        }
+
+        // Step 4: Use the current database role, not the stale JWT role.
+        request.actor = {
+          userId,
+          role: user.role,
+        };
       },
     );
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import { envSchema } from '../src/env.schema.js';
 
 describe('envSchema', () => {
@@ -16,11 +16,58 @@ describe('envSchema', () => {
     if (!result.success) return;
 
     expect(result.data.NODE_ENV).toBe('development');
+    expect(result.data.CORS_ORIGINS).toEqual([]);
     expect(result.data.API_PORT).toBe(3000);
     expect(result.data.API_HOST).toBe('0.0.0.0');
     expect(result.data.JWT_ISSUER).toBe('reservio');
     expect(result.data.JWT_AUDIENCE).toBe('reservio-api');
     expect(result.data.WORKER_CONCURRENCY).toBe(5);
+  });
+
+  it('parses comma-separated CORS origins and trims whitespace', () => {
+    const result = envSchema.safeParse({
+      ...validEnv,
+      CORS_ORIGINS:
+        'https://app.example.com, http://localhost:5173',
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+
+    expect(result.data.CORS_ORIGINS).toEqual([
+      'https://app.example.com',
+      'http://localhost:5173',
+    ]);
+  });
+
+  it('normalizes trailing slashes and removes duplicate CORS origins', () => {
+    const result = envSchema.safeParse({
+      ...validEnv,
+      CORS_ORIGINS:
+        'https://app.example.com/, https://app.example.com',
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+
+    expect(result.data.CORS_ORIGINS).toEqual([
+      'https://app.example.com',
+    ]);
+  });
+
+  it('rejects CORS origins containing paths or unsupported protocols', () => {
+    const withPath = envSchema.safeParse({
+      ...validEnv,
+      CORS_ORIGINS: 'https://app.example.com/dashboard',
+    });
+
+    const unsupportedProtocol = envSchema.safeParse({
+      ...validEnv,
+      CORS_ORIGINS: 'ftp://app.example.com',
+    });
+
+    expect(withPath.success).toBe(false);
+    expect(unsupportedProtocol.success).toBe(false);
   });
 
   it('coerces numeric strings to numbers', () => {
