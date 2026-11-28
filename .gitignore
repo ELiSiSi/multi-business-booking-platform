@@ -42,10 +42,14 @@ coverage/
 
 
 # ─── Personal / Local Files ───────────────────────────────────
-# ملفات شخصية — لا ترسل للـ repo
+# ملفات شخصية ومراجعات محلية — لا ترسل للـ repo
 اكواد_المشروع.md
 اكواد.md
 خريطة_المشروع.html
 CODE_COLLECTION.md
-# Personal notes
+project-overview.txt
+test-output.txt
+*.pdf
+*التعديلات*.html
 !README.md
+/audit.json
