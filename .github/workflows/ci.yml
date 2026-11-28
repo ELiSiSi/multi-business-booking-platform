@@ -114,6 +114,144 @@ jobs:
           set -euo pipefail
           pnpm test 2>&1 | tee test-output.txt
 
+      - name: Security audit
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          set +e
+          pnpm audit --json > audit.json
+          audit_exit_code=$?
+          set -e
+
+          if [ ! -s audit.json ]; then
+            echo "::error::pnpm audit did not produce a JSON report."
+            exit 1
+          fi
+
+          if [ "$audit_exit_code" -gt 1 ]; then
+            echo "::error::pnpm audit failed unexpectedly."
+            exit "$audit_exit_code"
+          fi
+
+          AUDIT_EXIT_CODE="$audit_exit_code" node <<'NODE'
+          const fs = require('node:fs');
+
+          let report;
+
+          try {
+            report = JSON.parse(fs.readFileSync('audit.json', 'utf8'));
+          } catch (error) {
+            console.error('Invalid audit JSON:', error.message);
+            process.exit(1);
+          }
+
+          const counts = report?.metadata?.vulnerabilities;
+          const advisoryMap = report?.advisories;
+
+          if (
+            !counts ||
+            !advisoryMap ||
+            typeof advisoryMap !== 'object' ||
+            Array.isArray(advisoryMap)
+          ) {
+            console.error('Unexpected pnpm audit report structure.');
+            process.exit(1);
+          }
+
+          const advisories = Object.values(advisoryMap);
+
+          if (
+            !advisories.every(
+              (advisory) =>
+                advisory &&
+                typeof advisory === 'object' &&
+                typeof advisory.module_name === 'string' &&
+                typeof advisory.severity === 'string'
+            )
+          ) {
+            console.error('Invalid advisory entries in audit report.');
+            process.exit(1);
+          }
+
+          const acceptedId = 'GHSA-MRHX-C7XC-M3W5';
+
+          const isAcceptedZodHigh = (advisory) => {
+            const id = String(
+              advisory.github_advisory_id ?? ''
+            ).toUpperCase();
+
+            const url = String(advisory.url ?? '').toUpperCase();
+
+            return (
+              advisory.module_name.toLowerCase() === 'zod' &&
+              advisory.severity.toLowerCase() === 'high' &&
+              (id === acceptedId || url.includes(acceptedId))
+            );
+          };
+
+          const accepted = advisories.filter(isAcceptedZodHigh);
+          const unexpected = advisories.filter(
+            (advisory) => !isAcceptedZodHigh(advisory)
+          );
+
+          const severityLevels = [
+            'info',
+            'low',
+            'moderate',
+            'high',
+            'critical',
+          ];
+
+          for (const level of severityLevels) {
+            const actual = Number(counts[level] ?? 0);
+            const expected = advisories.filter(
+              (advisory) =>
+                advisory.severity.toLowerCase() === level
+            ).length;
+
+            if (
+              !Number.isSafeInteger(actual) ||
+              actual < 0 ||
+              actual !== expected
+            ) {
+              console.error(`Invalid ${level} vulnerability count.`);
+              process.exit(1);
+            }
+
+            if (level !== 'high' && actual > 0) {
+              console.error(`Unexpected ${level} vulnerabilities found.`);
+              process.exit(1);
+            }
+          }
+
+          if (unexpected.length > 0) {
+            console.error('Unexpected security vulnerabilities found:');
+            console.error(unexpected);
+            process.exit(1);
+          }
+
+          const auditExitCode = Number(process.env.AUDIT_EXIT_CODE);
+
+          if (
+            auditExitCode === 1 &&
+            advisories.length === 0
+          ) {
+            console.error(
+              'pnpm audit failed without reporting any advisories.'
+            );
+            process.exit(1);
+          }
+
+          console.log('Security audit summary:', counts);
+
+          console.log(
+            accepted.length > 0
+              ? 'Only the documented Zod High advisory remains.'
+              : 'No vulnerabilities found.'
+          );
+          NODE
+
       - name: Upload CI evidence
         if: always()
         uses: actions/upload-artifact@v7.0.2
@@ -121,6 +259,7 @@ jobs:
           name: reservio-ci-evidence-${{ github.run_id }}
           path: |
             test-output.txt
+            audit.json
             docs/sca-before.json
             docs/sca-before.txt
             docs/sca-after.json
