@@ -1,7 +1,15 @@
+import {
+  Queue,
+  UnrecoverableError,
+  Worker,
+  type Processor,
+  type Job,
+} from 'bullmq';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   bookingQueue,
+  connection,
   JOB_NAMES,
   type BookingReminderPayload,
   type PendingExpirationPayload,
@@ -32,6 +40,92 @@ async function cleanTestJobs(): Promise<void> {
       .filter((job) => job.id?.startsWith(TEST_JOB_ID_PREFIX))
       .map((job) => job.remove()),
   );
+}
+
+
+
+// ─────────────────────────────────────────────────────────────
+// Isolated BullMQ retry-test harness
+// ─────────────────────────────────────────────────────────────
+
+let retryQueueSequence = 0;
+
+/**
+ * Runs a real BullMQ Worker against a dedicated queue.
+ *
+ * A separate queue name is important: the application worker may be
+ * running against "booking-jobs" while tests are executing. Retry tests
+ * must never enqueue synthetic jobs into the production queue.
+ *
+ * The test queue copies the application's configured default job options,
+ * so the default retry/backoff test exercises the same policy as production.
+ */
+async function waitForJobState(
+  queue: Queue,
+  jobId: string,
+  expectedState: 'delayed' | 'completed' | 'failed',
+  timeoutMs: number,
+): Promise<Job> {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    // Read the current state first.
+    const state = await queue.getJobState(jobId);
+
+    if (state === expectedState) {
+      // Fetch the job data only after the expected state is confirmed.
+      const job = await queue.getJob(jobId);
+
+      if (job) {
+        return job;
+      }
+    }
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
+  }
+
+  const currentState = await queue.getJobState(jobId);
+
+  throw new Error(
+    `Timed out waiting for job ${jobId} to reach ${expectedState}; current state: ${currentState}`,
+  );
+}
+async function withRetryHarness(
+  processor: Processor,
+  run: (queue: Queue) => Promise<void>,
+): Promise<void> {
+  const queueName =
+    `test-booking-retry-${process.pid}-${Date.now()}-${++retryQueueSequence}`;
+
+  const queue = new Queue(queueName, {
+    connection,
+    defaultJobOptions: {
+      ...(bookingQueue.opts.defaultJobOptions ?? {}),
+    },
+  });
+
+  const worker = new Worker(queueName, processor, {
+    connection,
+    concurrency: 1,
+  });
+
+  try {
+    await Promise.all([
+      queue.waitUntilReady(),
+      worker.waitUntilReady(),
+    ]);
+
+    await run(queue);
+  } finally {
+    // Close the consumer before deleting the isolated queue.
+    await worker.close();
+
+    try {
+      await queue.obliterate({ force: true });
+    } finally {
+      await queue.close();
+    }
+  }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -401,4 +495,342 @@ describe('bookingQueue', () => {
       expect(job.attemptsMade).toBe(0);
     });
   });
+
+
+  // ─────────────────────────────────────────────────────────
+  // 9. Retry lifecycle (real BullMQ + Redis)
+  // ─────────────────────────────────────────────────────────
+
+  describe('retry lifecycle', () => {
+    it(
+      'retries a transient failure and completes on the second attempt using production defaults',
+      async () => {
+        const jobId = makeJobId('retry-default-success');
+
+        let processorCalls = 0;
+        let firstAttemptAt = 0;
+        let secondAttemptAt = 0;
+        const observedBookingIds: string[] = [];
+
+        await withRetryHarness(
+          async (job) => {
+            processorCalls += 1;
+            observedBookingIds.push(job.data.bookingId);
+
+            if (processorCalls === 1) {
+              firstAttemptAt = Date.now();
+              throw new Error('Injected transient failure');
+            }
+
+            secondAttemptAt = Date.now();
+
+            return {
+              successfulAttempt: processorCalls,
+            };
+          },
+          async (queue) => {
+            await queue.add(
+              JOB_NAMES.PENDING_EXPIRATION,
+              { bookingId: 'retry-default-booking' },
+              { jobId },
+            );
+
+            // Poll Redis state instead of relying on a transient event.
+            // This also confirms that the first failed attempt was scheduled
+            // for retry using the application's default backoff.
+            const retryingJob = await waitForJobState(
+              queue,
+              jobId,
+              'delayed',
+              5_000,
+            );
+
+            expect(retryingJob.attemptsMade).toBe(1);
+
+            const completedJobState = await waitForJobState(
+              queue,
+              jobId,
+              'completed',
+              15_000,
+            );
+
+            const result = completedJobState.returnvalue;
+
+            expect(result).toEqual({
+              successfulAttempt: 2,
+            });
+
+            const completedJob = await queue.getJob(jobId);
+
+            expect(processorCalls).toBe(2);
+            expect(observedBookingIds).toEqual([
+              'retry-default-booking',
+              'retry-default-booking',
+            ]);
+            expect(secondAttemptAt).toBeGreaterThan(firstAttemptAt);
+
+            // The configured production backoff starts at 5 seconds.
+            expect(
+              secondAttemptAt - firstAttemptAt,
+            ).toBeGreaterThanOrEqual(4_500);
+
+            expect(completedJob).not.toBeNull();
+            expect(completedJob!.attemptsMade).toBe(2);
+            expect(await completedJob!.getState()).toBe('completed');
+            expect(completedJob!.returnvalue).toEqual({
+              successfulAttempt: 2,
+            });
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      'stops after the configured maximum attempts and retains the failed job',
+      async () => {
+        const jobId = makeJobId('retry-exhausted');
+
+        let processorCalls = 0;
+        await withRetryHarness(
+          async () => {
+            processorCalls += 1;
+            throw new Error('Injected persistent failure');
+          },
+          async (queue) => {
+            await queue.add(
+              JOB_NAMES.PENDING_EXPIRATION,
+              { bookingId: 'retry-exhausted-booking' },
+              {
+                jobId,
+                attempts: 3,
+                backoff: {
+                  type: 'fixed',
+                  delay: 25,
+                },
+              },
+            );
+
+            const failedJob = await waitForJobState(
+              queue,
+              jobId,
+              'failed',
+              5_000,
+            );
+
+            expect(processorCalls).toBe(3);
+            expect(failedJob).not.toBeNull();
+            expect(failedJob!.attemptsMade).toBe(3);
+            expect(failedJob!.failedReason).toContain(
+              'Injected persistent failure',
+            );
+            expect(await failedJob!.getState()).toBe('failed');
+          },
+        );
+      },
+      15_000,
+    );
+
+    it(
+      'does not retry an UnrecoverableError',
+      async () => {
+        const jobId = makeJobId('retry-unrecoverable');
+
+        let processorCalls = 0;
+        await withRetryHarness(
+          async () => {
+            processorCalls += 1;
+            throw new UnrecoverableError('Permanent job failure');
+          },
+          async (queue) => {
+            await queue.add(
+              JOB_NAMES.PENDING_EXPIRATION,
+              { bookingId: 'retry-unrecoverable-booking' },
+              { jobId },
+            );
+
+            const failedJob = await waitForJobState(
+              queue,
+              jobId,
+              'failed',
+              5_000,
+            );
+
+            expect(processorCalls).toBe(1);
+            expect(failedJob).not.toBeNull();
+            expect(failedJob!.failedReason).toContain(
+              'Permanent job failure',
+            );
+            expect(await failedJob!.getState()).toBe('failed');
+          },
+        );
+      },
+      10_000,
+    );
+
+    it(
+      'honors per-job attempts and fixed-backoff overrides',
+      async () => {
+        const jobId = makeJobId('retry-overrides');
+
+        let processorCalls = 0;
+        let firstAttemptAt = 0;
+        let secondAttemptAt = 0;
+
+        await withRetryHarness(
+          async () => {
+            processorCalls += 1;
+
+            if (processorCalls === 1) {
+              firstAttemptAt = Date.now();
+              throw new Error('First attempt should retry');
+            }
+
+            secondAttemptAt = Date.now();
+            return { successfulAttempt: processorCalls };
+          },
+          async (queue) => {
+            await queue.add(
+              JOB_NAMES.PENDING_EXPIRATION,
+              { bookingId: 'retry-overrides-booking' },
+              {
+                jobId,
+                attempts: 2,
+                backoff: {
+                  type: 'fixed',
+                  delay: 100,
+                },
+              },
+            );
+
+            const completedJobState = await waitForJobState(
+              queue,
+              jobId,
+              'completed',
+              5_000,
+            );
+            const completedJob = await queue.getJob(jobId);
+
+            expect(completedJobState.returnvalue).toEqual({
+              successfulAttempt: 2,
+            });
+            expect(processorCalls).toBe(2);
+            expect(secondAttemptAt - firstAttemptAt).toBeGreaterThanOrEqual(
+              80,
+            );
+            expect(completedJob).not.toBeNull();
+            expect(completedJob!.attemptsMade).toBe(2);
+            expect(await completedJob!.getState()).toBe('completed');
+          },
+        );
+      },
+      10_000,
+    );
+
+    it(
+      'does not retry a normal error when a job is configured for one attempt',
+      async () => {
+        const jobId = makeJobId('retry-single-attempt');
+
+        let processorCalls = 0;
+
+        await withRetryHarness(
+          async () => {
+            processorCalls += 1;
+            throw new Error('Single-attempt job failure');
+          },
+          async (queue) => {
+            await queue.add(
+              JOB_NAMES.PENDING_EXPIRATION,
+              { bookingId: 'retry-single-attempt-booking' },
+              {
+                jobId,
+                attempts: 1,
+              },
+            );
+
+            const failedJob = await waitForJobState(
+              queue,
+              jobId,
+              'failed',
+              5_000,
+            );
+
+            expect(processorCalls).toBe(1);
+            expect(failedJob.attemptsMade).toBe(1);
+            expect(failedJob.failedReason).toContain(
+              'Single-attempt job failure',
+            );
+          },
+        );
+      },
+      10_000,
+    );
+
+    it(
+      'uses increasing delays for exponential backoff across multiple retries',
+      async () => {
+        const jobId = makeJobId('retry-exponential-progression');
+
+        const attemptTimes: number[] = [];
+        let processorCalls = 0;
+
+        await withRetryHarness(
+          async () => {
+            processorCalls += 1;
+            attemptTimes.push(Date.now());
+
+            if (processorCalls < 3) {
+              throw new Error(`Transient failure ${processorCalls}`);
+            }
+
+            return { successfulAttempt: processorCalls };
+          },
+          async (queue) => {
+            await queue.add(
+              JOB_NAMES.PENDING_EXPIRATION,
+              { bookingId: 'retry-exponential-booking' },
+              {
+                jobId,
+                attempts: 3,
+                backoff: {
+                  type: 'exponential',
+                  delay: 100,
+                },
+              },
+            );
+
+            const completedJobState = await waitForJobState(
+              queue,
+              jobId,
+              'completed',
+              10_000,
+            );
+            const completedJob = await queue.getJob(jobId);
+
+            const firstDelay =
+              attemptTimes[1]! - attemptTimes[0]!;
+            const secondDelay =
+              attemptTimes[2]! - attemptTimes[1]!;
+
+            expect(completedJobState.returnvalue).toEqual({
+              successfulAttempt: 3,
+            });
+            expect(processorCalls).toBe(3);
+            expect(attemptTimes).toHaveLength(3);
+
+            expect(firstDelay).toBeGreaterThanOrEqual(80);
+            expect(secondDelay).toBeGreaterThanOrEqual(180);
+            expect(secondDelay).toBeGreaterThan(firstDelay);
+
+            expect(completedJob).not.toBeNull();
+            expect(completedJob!.attemptsMade).toBe(3);
+            expect(await completedJob!.getState()).toBe('completed');
+          },
+        );
+      },
+      15_000,
+    );
+  });
+
 });

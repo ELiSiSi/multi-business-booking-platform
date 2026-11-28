@@ -1,3 +1,4 @@
+
 name: CI
 
 on:
@@ -5,6 +6,9 @@ on:
     branches: [main, master, develop]
   pull_request:
     branches: [main, master, develop]
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -42,14 +46,6 @@ jobs:
       API_HOST: 0.0.0.0
       DATABASE_URL: postgresql://reservio:reservio@localhost:5432/reservio
       REDIS_URL: redis://localhost:6379
-      ACCESS_TOKEN_PRIVATE_KEY: |
-        -----BEGIN PRIVATE KEY-----
-        MC4CAQAwBQYDK2VwBCIEIC6l4BzS5s8RWPlIN/X8Hd2fXZtgBx6Mtl26RiWCimlr
-        -----END PRIVATE KEY-----
-      ACCESS_TOKEN_PUBLIC_KEY: |
-        -----BEGIN PUBLIC KEY-----
-        MCowBQYDK2VwAyEAHuD4ZDCuM+71EJgjjnMpyndxW+2GRQlH34fWxxpEFx8=
-        -----END PUBLIC KEY-----
       JWT_ISSUER: reservio
       JWT_AUDIENCE: reservio-api
       WORKER_CONCURRENCY: 5
@@ -69,6 +65,34 @@ jobs:
           node-version: '24'
           cache: 'pnpm'
 
+      - name: Generate ephemeral JWT keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+
+          private_key="$RUNNER_TEMP/reservio-access-token-private.pem"
+          public_key="$RUNNER_TEMP/reservio-access-token-public.pem"
+
+          openssl genpkey \
+            -algorithm ED25519 \
+            -out "$private_key"
+
+          openssl pkey \
+            -in "$private_key" \
+            -pubout \
+            -out "$public_key"
+
+          {
+            echo 'ACCESS_TOKEN_PRIVATE_KEY<<JWT_PRIVATE_KEY_EOF'
+            cat "$private_key"
+            echo 'JWT_PRIVATE_KEY_EOF'
+
+            echo 'ACCESS_TOKEN_PUBLIC_KEY<<JWT_PUBLIC_KEY_EOF'
+            cat "$public_key"
+            echo 'JWT_PUBLIC_KEY_EOF'
+          } >> "$GITHUB_ENV"
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -86,3 +110,11 @@ jobs:
 
       - name: Run tests
         run: pnpm test
+
+      - name: Remove temporary JWT key files
+        if: always()
+        shell: bash
+        run: |
+          rm -f \
+            "$RUNNER_TEMP/reservio-access-token-private.pem" \
+            "$RUNNER_TEMP/reservio-access-token-public.pem"
