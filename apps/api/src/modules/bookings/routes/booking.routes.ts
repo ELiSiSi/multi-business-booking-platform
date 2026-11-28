@@ -12,7 +12,6 @@ import type {
   ListBusinessBookingsUseCase,
   ListMyBookingsUseCase,
 } from '../use-cases/index.js';
-import { BookingNotFoundError } from '../use-cases/booking.errors.js';
 
 export interface BookingRoutesDeps {
   createBooking: CreateBookingUseCase;
@@ -99,37 +98,22 @@ interface CancelBody {
   reason?: string;
 }
 
-async function assertCanTransition(
+export function buildBookingRoutes(
   deps: BookingRoutesDeps,
-  actorId: string,
-  actorRole: 'admin' | 'customer',
-  bookingId: string,
-): Promise<void> {
-  if (actorRole !== 'admin') return;
-
-  const booking = await deps.bookingRepository.findById(bookingId);
-  if (!booking) {
-    throw new BookingNotFoundError(bookingId);
-  }
-
-  const business = await deps.businessRepository.findByIdAndOwner(
-    booking.businessId,
-    actorId,
-  );
-
-  if (!business) {
-    throw new BookingNotFoundError(bookingId);
-  }
-}
-
-export function buildBookingRoutes(deps: BookingRoutesDeps): FastifyPluginAsync {
+): FastifyPluginAsync {
   return async function bookingRoutes(app: FastifyInstance): Promise<void> {
-    // ─── POST /bookings ─────────────────────────────────────
     app.post<{ Body: CreateBookingBody }>(
       '/bookings',
       {
         onRequest: [app.authenticate],
         schema: { body: createBookingBodySchema },
+        config: {
+          rateLimit: {
+            max: 20,
+            timeWindow: 60 * 1000,
+            skipOnError: true,
+          },
+        },
       },
       async (request, reply) => {
         const actor = request.actor;
@@ -150,6 +134,7 @@ export function buildBookingRoutes(deps: BookingRoutesDeps): FastifyPluginAsync 
             },
             tx,
           );
+
           return { statusCode: 201, body: { data: result.booking } };
         };
 
@@ -175,17 +160,24 @@ export function buildBookingRoutes(deps: BookingRoutesDeps): FastifyPluginAsync 
           serviceId: body.serviceId,
           startAt: body.startAt,
         });
+
         await deps.availabilityCache.invalidateForResource(body.resourceId);
         reply.code(201).send({ data: fresh.booking });
       },
     );
 
-    // ─── GET /bookings/mine ─────────────────────────────────
     app.get<{ Querystring: ListQuery }>(
       '/bookings/mine',
       {
         onRequest: [app.authenticate],
         schema: { querystring: listQuerySchema },
+        config: {
+          rateLimit: {
+            max: 60,
+            timeWindow: 60 * 1000,
+            skipOnError: true,
+          },
+        },
       },
       async (request, reply) => {
         const actor = request.actor;
@@ -204,7 +196,6 @@ export function buildBookingRoutes(deps: BookingRoutesDeps): FastifyPluginAsync 
       },
     );
 
-    // ─── GET /businesses/:businessId/bookings ───────────────
     app.get<{ Params: BusinessIdParams; Querystring: ListQuery }>(
       '/businesses/:businessId/bookings',
       {
@@ -212,6 +203,13 @@ export function buildBookingRoutes(deps: BookingRoutesDeps): FastifyPluginAsync 
         schema: {
           params: businessIdParamsSchema,
           querystring: listQuerySchema,
+        },
+        config: {
+          rateLimit: {
+            max: 60,
+            timeWindow: 60 * 1000,
+            skipOnError: true,
+          },
         },
       },
       async (request, reply) => {
@@ -233,12 +231,18 @@ export function buildBookingRoutes(deps: BookingRoutesDeps): FastifyPluginAsync 
       },
     );
 
-    // ─── GET /bookings/:id ──────────────────────────────────
     app.get<{ Params: BookingIdParams }>(
       '/bookings/:id',
       {
         onRequest: [app.authenticate],
         schema: { params: bookingIdParamsSchema },
+        config: {
+          rateLimit: {
+            max: 30,
+            timeWindow: 60 * 1000,
+            skipOnError: true,
+          },
+        },
       },
       async (request, reply) => {
         const actor = request.actor;
@@ -254,18 +258,22 @@ export function buildBookingRoutes(deps: BookingRoutesDeps): FastifyPluginAsync 
       },
     );
 
-    // ─── POST /bookings/:id/confirm ─────────────────────────
     app.post<{ Params: BookingIdParams }>(
       '/bookings/:id/confirm',
       {
         onRequest: [app.requireRole('admin')],
         schema: { params: bookingIdParamsSchema },
+        config: {
+          rateLimit: {
+            max: 20,
+            timeWindow: 60 * 1000,
+            skipOnError: true,
+          },
+        },
       },
       async (request, reply) => {
         const actor = request.actor;
         const params = request.params;
-
-        await assertCanTransition(deps, actor.userId, actor.role, params.id);
 
         const result = await deps.transitionBooking.execute({
           bookingId: params.id,
@@ -276,11 +284,11 @@ export function buildBookingRoutes(deps: BookingRoutesDeps): FastifyPluginAsync 
         await deps.availabilityCache.invalidateForResource(
           result.booking.resourceId,
         );
+
         reply.code(200).send({ data: result.booking });
       },
     );
 
-    // ─── POST /bookings/:id/cancel ──────────────────────────
     app.post<{ Body: CancelBody; Params: BookingIdParams }>(
       '/bookings/:id/cancel',
       {
@@ -289,13 +297,18 @@ export function buildBookingRoutes(deps: BookingRoutesDeps): FastifyPluginAsync 
           params: bookingIdParamsSchema,
           body: cancelBodySchema,
         },
+        config: {
+          rateLimit: {
+            max: 20,
+            timeWindow: 60 * 1000,
+            skipOnError: true,
+          },
+        },
       },
       async (request, reply) => {
         const actor = request.actor;
         const params = request.params;
         const body = request.body;
-
-        await assertCanTransition(deps, actor.userId, actor.role, params.id);
 
         const result = await deps.transitionBooking.execute({
           bookingId: params.id,
@@ -309,22 +322,27 @@ export function buildBookingRoutes(deps: BookingRoutesDeps): FastifyPluginAsync 
         await deps.availabilityCache.invalidateForResource(
           result.booking.resourceId,
         );
+
         reply.code(200).send({ data: result.booking });
       },
     );
 
-    // ─── POST /bookings/:id/complete ────────────────────────
     app.post<{ Params: BookingIdParams }>(
       '/bookings/:id/complete',
       {
         onRequest: [app.requireRole('admin')],
         schema: { params: bookingIdParamsSchema },
+        config: {
+          rateLimit: {
+            max: 20,
+            timeWindow: 60 * 1000,
+            skipOnError: true,
+          },
+        },
       },
       async (request, reply) => {
         const actor = request.actor;
         const params = request.params;
-
-        await assertCanTransition(deps, actor.userId, actor.role, params.id);
 
         const result = await deps.transitionBooking.execute({
           bookingId: params.id,
@@ -335,22 +353,27 @@ export function buildBookingRoutes(deps: BookingRoutesDeps): FastifyPluginAsync 
         await deps.availabilityCache.invalidateForResource(
           result.booking.resourceId,
         );
+
         reply.code(200).send({ data: result.booking });
       },
     );
 
-    // ─── POST /bookings/:id/no-show ─────────────────────────
     app.post<{ Params: BookingIdParams }>(
       '/bookings/:id/no-show',
       {
         onRequest: [app.requireRole('admin')],
         schema: { params: bookingIdParamsSchema },
+        config: {
+          rateLimit: {
+            max: 20,
+            timeWindow: 60 * 1000,
+            skipOnError: true,
+          },
+        },
       },
       async (request, reply) => {
         const actor = request.actor;
         const params = request.params;
-
-        await assertCanTransition(deps, actor.userId, actor.role, params.id);
 
         const result = await deps.transitionBooking.execute({
           bookingId: params.id,
@@ -361,6 +384,7 @@ export function buildBookingRoutes(deps: BookingRoutesDeps): FastifyPluginAsync 
         await deps.availabilityCache.invalidateForResource(
           result.booking.resourceId,
         );
+
         reply.code(200).send({ data: result.booking });
       },
     );

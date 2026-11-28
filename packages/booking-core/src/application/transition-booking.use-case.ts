@@ -1,13 +1,17 @@
 import type { Booking } from '../domain/booking.js';
 import type { BookingStatus } from '../domain/booking-status.js';
+import type { PolicyBusinessView } from './ports/business-repository.port.js';
+import type { UnitOfWorkPort } from './ports/transaction.port.js';
 
 import { canTransition } from '../domain/booking-state.js';
+
 import {
   canAdminCancel,
   canComplete,
   canCustomerCancel,
   canMarkNoShow,
 } from '../domain/booking-policy.js';
+
 import {
   BookingCancellationClosedError,
   BookingNotFoundError,
@@ -18,10 +22,6 @@ import {
   ForbiddenRoleError,
   InvalidStateTransitionError,
 } from '../domain/booking-errors.js';
-import type {
-  TransactionContext,
-  UnitOfWorkPort,
-} from './ports/transaction.port.js';
 
 export const SYSTEM_ACTOR_ID = '00000000-0000-0000-0000-000000000000';
 
@@ -51,6 +51,7 @@ export class TransitionBookingUseCase {
   ): Promise<TransitionBookingOutput> {
     return this.uow.run(async (tx) => {
       const initial = await tx.bookings.findById(input.bookingId);
+
       if (!initial) {
         throw new BookingNotFoundError(input.bookingId);
       }
@@ -58,18 +59,45 @@ export class TransitionBookingUseCase {
       await tx.lockResource(initial.resourceId);
 
       const booking = await tx.bookings.findById(input.bookingId);
+
       if (!booking) {
         throw new BookingNotFoundError(input.bookingId);
       }
 
-      this.assertAuthorized(input.actor, booking, input.to);
+      const needsBusiness =
+        input.actor.role === 'admin' ||
+        (
+          input.actor.role === 'customer' &&
+          booking.customerId === input.actor.userId &&
+          input.to === 'cancelled'
+        );
+
+      const business = needsBusiness
+        ? await tx.businesses.findById(booking.businessId)
+        : null;
+
+      this.assertAuthorized(
+        input.actor,
+        booking,
+        business,
+        input.to,
+      );
 
       if (!canTransition(booking.status, input.to)) {
-        throw new InvalidStateTransitionError(booking.status, input.to);
+        throw new InvalidStateTransitionError(
+          booking.status,
+          input.to,
+        );
       }
 
       const now = new Date();
-      await this.assertTimingGuards(tx, booking, input, now);
+
+      this.assertTimingGuards(
+        booking,
+        input,
+        now,
+        business,
+      );
 
       const patch =
         input.to === 'cancelled'
@@ -84,9 +112,16 @@ export class TransitionBookingUseCase {
               expectedStatus: booking.status,
             };
 
-      const updated = await tx.bookings.updateStatus(booking.id, patch);
+      const updated = await tx.bookings.updateStatus(
+        booking.id,
+        patch,
+      );
+
       if (!updated) {
-        throw new InvalidStateTransitionError(booking.status, input.to);
+        throw new InvalidStateTransitionError(
+          booking.status,
+          input.to,
+        );
       }
 
       await tx.audit.record({
@@ -109,6 +144,7 @@ export class TransitionBookingUseCase {
   private assertAuthorized(
     actor: TransitionActor,
     booking: Booking,
+    business: PolicyBusinessView | null,
     to: BookingStatus,
   ): void {
     if (actor.role === 'system') {
@@ -124,6 +160,14 @@ export class TransitionBookingUseCase {
     }
 
     if (actor.role === 'admin') {
+      if (
+        !business ||
+        business.id !== booking.businessId ||
+        business.ownerId !== actor.userId
+      ) {
+        throw new BookingNotFoundError(booking.id);
+      }
+
       return;
     }
 
@@ -131,16 +175,23 @@ export class TransitionBookingUseCase {
       if (booking.customerId !== actor.userId) {
         throw new BookingNotFoundError(booking.id);
       }
+
+      if (to !== 'cancelled') {
+        throw new ForbiddenRoleError();
+      }
+
       return;
     }
+
+    throw new ForbiddenRoleError();
   }
 
-  private async assertTimingGuards(
-    tx: TransactionContext,
+  private assertTimingGuards(
     booking: Booking,
     input: TransitionBookingInput,
     now: Date,
-  ): Promise<void> {
+    business: PolicyBusinessView | null,
+  ): void {
     if (input.actor.role === 'system') {
       if (
         booking.pendingExpiresAt === null ||
@@ -148,6 +199,7 @@ export class TransitionBookingUseCase {
       ) {
         throw new BookingNotYetExpiredError();
       }
+
       return;
     }
 
@@ -155,6 +207,7 @@ export class TransitionBookingUseCase {
       if (!canComplete(booking, now)) {
         throw new BookingNotYetCompletedError();
       }
+
       return;
     }
 
@@ -162,6 +215,7 @@ export class TransitionBookingUseCase {
       if (!canMarkNoShow(booking, now)) {
         throw new BookingNotStartedError();
       }
+
       return;
     }
 
@@ -170,10 +224,9 @@ export class TransitionBookingUseCase {
         if (!canAdminCancel(booking, now)) {
           throw new BookingCancellationClosedError();
         }
+
         return;
       }
-
-      const business = await tx.businesses.findById(booking.businessId);
 
       if (!business) {
         throw new BookingNotFoundError(booking.id);

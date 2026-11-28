@@ -51,6 +51,13 @@ export function buildAvailabilityRoutes(
           params: availabilityParamsSchema,
           querystring: availabilityQuerySchema,
         },
+        config: {
+          rateLimit: {
+            max: 120,
+            timeWindow: 60 * 1000,
+            skipOnError: true,
+          },
+        },
       },
       async (request, reply) => {
         const params = request.params;

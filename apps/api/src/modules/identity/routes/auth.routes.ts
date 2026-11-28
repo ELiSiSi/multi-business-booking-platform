@@ -1,4 +1,4 @@
-﻿import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 
 import { generateRefreshToken, REFRESH_TOKEN_TTL_S } from '../use-cases/_support.js';
 import type { IdentityModule } from '../identity.module.js';
@@ -71,7 +71,16 @@ export function registerAuthRoutes(
 ): void {
   app.post(
     '/auth/register',
-    { schema: registerSchema },
+    {
+      schema: registerSchema,
+      config: {
+        rateLimit: {
+          max: 5,
+          timeWindow: 10 * 60 * 1000,
+          skipOnError: true,
+        },
+      },
+    },
     async (request, reply) => {
       const body = request.body as {
         email: string;
@@ -101,7 +110,16 @@ export function registerAuthRoutes(
 
   app.post(
     '/auth/login',
-    { schema: loginSchema },
+    {
+      schema: loginSchema,
+      config: {
+        rateLimit: {
+          max: 10,
+          timeWindow: 60 * 1000,
+          skipOnError: true,
+        },
+      },
+    },
     async (request, reply) => {
       const body = request.body as { email: string; password: string };
 
@@ -127,9 +145,19 @@ export function registerAuthRoutes(
 
   app.post(
     '/auth/refresh',
-    { schema: emptyBodySchema },
+    {
+      schema: emptyBodySchema,
+      config: {
+        rateLimit: {
+          max: 30,
+          timeWindow: 10 * 60 * 1000,
+          skipOnError: true,
+        },
+      },
+    },
     async (request, reply) => {
       const raw = request.cookies[REFRESH_COOKIE];
+
       if (!raw) {
         return reply.code(401).send({
           error: {
