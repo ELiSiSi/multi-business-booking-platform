@@ -52,15 +52,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6.1.1
         with:
           version: 9.12.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.1.0
         with:
           node-version: '24'
           cache: 'pnpm'
@@ -109,7 +109,25 @@ jobs:
         run: pnpm typecheck
 
       - name: Run tests
-        run: pnpm test
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm test 2>&1 | tee test-output.txt
+
+      - name: Upload CI evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: reservio-ci-evidence-${{ github.run_id }}
+          path: |
+            test-output.txt
+            docs/sca-before.json
+            docs/sca-before.txt
+            docs/sca-after.json
+            docs/sca-after.txt
+            docs/sca-report.md
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Remove temporary JWT key files
         if: always()
