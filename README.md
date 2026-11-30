@@ -1,6 +1,6 @@
 # Reservio — Multi-Business Booking Platform
 
-> **Status:** Phase 7 (Quality & Handover) in progress · **741 tests** passing across 31 test files
+> **Status:** Phase 7 (Quality & Handover) complete · **750 tests** passing across 32 test files
 
 ---
 
@@ -176,15 +176,18 @@ Multi_Booking/
 │       ├── 09-availability.ps1       # GET /availability + cleanup
 │       └── run-all.ps1               # Orchestrator — runs all sections sequentially
 │
-├── docs/                             # Phase decision logs + reference PDFs
-│   ├── phase-1-decisions.md
-│   ├── phase-2-decisions.md
-│   ├── phase-3-decisions.md
-│   ├── phase-4-decisions.md
-│   ├── phase-5-decisions.md
-│   ├── phase-6-decisions.md          # Deliberate deviations documented (polling vs delayed jobs)
-│   └── Pdf/                          # Assessment + corrections reference PDFs
-│
+├── docs/                             # Handover, testing, acceptance, and phase decisions
+│   ├── acceptance/
+│   │   └── A1-A8.md
+│   ├── architecture.md
+│   ├── defense-prep.md
+│   ├── delivery-overview.md
+│   ├── handover-index.md
+│   ├── known-limitations.md
+│   ├── phase-*-decisions.md
+│   ├── sca-report.md
+│   ├── testing.md
+│   └── Pdf/                         # Assessment + corrections reference PDFs
 ├── infrastructure/docker/            # Dockerfiles for API, Worker, Tools
 ├── .github/workflows/ci.yml          # CI pipeline
 ├── docker-compose.yml                # Postgres + Redis + API + Worker + db-tools
@@ -494,6 +497,8 @@ curl -X POST http://localhost:3000/api/v1/auth/login \
 
 ## Available Scripts
 
+> **Testing guide:** See [docs/testing.md](docs/testing.md) for PostgreSQL/Redis setup and the Worker coordination requirement.
+
 > **⚠️ The test suite requires Postgres and Redis to be running.**
 > Start the infra first (`docker compose up -d postgres redis`) and wait
 > until `docker ps` reports both as `(healthy)`. Without infra, integration
@@ -516,6 +521,9 @@ curl -X POST http://localhost:3000/api/v1/auth/login \
 | `pnpm test:config` | Config package tests only |
 | `pnpm test:shared` | Shared package tests only |
 | `pnpm test:database` | Prisma integration tests (needs DB) |
+| `pnpm test:integration` | Run API integration-module tests |
+| `pnpm test:api` | Run all tests under `apps/api` |
+| `pnpm test:concurrency` | Run the booking concurrency test file |
 | `pnpm test:watch` | Vitest in interactive watch mode |
 | `pnpm typecheck` | tsc --noEmit across all packages |
 | `pnpm build` | Build all packages |
@@ -625,42 +633,70 @@ Use `postgres:5432` / `redis:6379` when everything runs inside Docker.
 
 ---
 
+## Handover Documentation (H01–H04)
+
+Start with the [Handover Index](docs/handover-index.md), which maps the delivery documents and their supporting evidence.
+
+| Document | Purpose |
+|---|---|
+| [Delivery Overview (H01)](docs/delivery-overview.md) | Product scope, setup, CI evidence, security posture, and delivery boundaries |
+| [Architecture (H02)](docs/architecture.md) | System structure, module responsibilities, and technical decisions |
+| [Known Limitations (H03)](docs/known-limitations.md) | Accepted limitations, residual risks, and explicit non-claims |
+| [Defense Preparation (H04)](docs/defense-prep.md) | Technical review questions, suggested answers, and evidence paths |
+| [Handover Index](docs/handover-index.md) | Master index for the complete handover package |
+
+### Supporting References
+
+- [Testing Guide](docs/testing.md) - local test execution, infrastructure prerequisites, and Worker coordination.
+- [Acceptance Evidence (A1-A8)](docs/acceptance/A1-A8.md) - acceptance criteria and recorded verification evidence.
+- [SCA Report](docs/sca-report.md) - dependency audit and the accepted Zod advisory.
+
 ## Test Coverage
 
-Latest full Vitest run (Phase 7): **741 tests passed across 31 test files**.
+Latest full Vitest run: **750 tests passed across 32 test files**.
 
-The table below records the Phase 6 baseline: 599 tests and 164 E2E smoke assertions.
+The table below is generated from the successful Vitest JSON report and lists passing test cases per file. PowerShell E2E smoke assertions are separate and are not included in the Vitest total.
 
 | File | Type | Count |
 | ---- | ---- | ----- |
-| `packages/config/tests/env-schema.test.ts` | Unit | 7 |
-| `packages/shared/tests/errors.test.ts` | Unit | 54 |
-| `packages/shared/tests/result.test.ts` | Unit | 29 |
-| `packages/shared/tests/time.test.ts` | Unit | 52 |
-| `packages/redis/tests/client.test.ts` | Integration | 12 |
-| `packages/database/tests/client.test.ts` | Integration | 11 |
-| `packages/queue/tests/booking-queue.test.ts` | Integration | 22 |
-| `apps/worker/tests/jobs.test.ts` | Integration | 5 |
-| `apps/worker/tests/booking-reminder.test.ts` | Integration | 10 |
-| `apps/api/tests/health.test.ts` | Integration | 13 |
-| `apps/api/tests/identity.test.ts` | Integration | 67 |
+| `apps/api/src/modules/integration/active-user.test.ts` | Integration | 19 |
+| `apps/api/src/modules/integration/refresh-rotation.test.ts` | Integration | 5 |
+| `apps/api/tests/availability.test.ts` | Integration | 21 |
+| `apps/api/tests/availability-cache.test.ts` | Integration | 28 |
+| `apps/api/tests/availability-exceptions.test.ts` | Integration | 27 |
+| `apps/api/tests/availability-rules.test.ts` | Integration | 29 |
+| `apps/api/tests/availability-timezone.test.ts` | Integration | 4 |
+| `apps/api/tests/booking.test.ts` | Integration | 39 |
+| `apps/api/tests/booking-concurrency.test.ts` | Concurrency | 6 |
+| `apps/api/tests/booking-idempotency.test.ts` | Integration | 9 |
 | `apps/api/tests/business.test.ts` | Integration | 16 |
 | `apps/api/tests/catalog.test.ts` | Integration | 69 |
 | `apps/api/tests/catalog-resource.test.ts` | Integration | 33 |
 | `apps/api/tests/catalog-service.test.ts` | Integration | 35 |
 | `apps/api/tests/catalog-service-resource.test.ts` | Integration | 26 |
-| `apps/api/tests/availability.test.ts` | Integration | 9 |
-| `apps/api/tests/availability-rules.test.ts` | Integration | 29 |
-| `apps/api/tests/availability-exceptions.test.ts` | Integration | 27 |
-| `apps/api/tests/availability-cache.test.ts` | Integration | 3 |
+| `apps/api/tests/health.test.ts` | Integration | 13 |
+| `apps/api/tests/identity.test.ts` | Integration | 67 |
+| `apps/api/tests/login-lockout.test.ts` | Integration | 18 |
+| `apps/api/tests/login-logger.test.ts` | Integration | 2 |
+| `apps/api/tests/rate-limit.test.ts` | Integration | 6 |
 | `apps/api/tests/slot-engine.test.ts` | Integration | 25 |
-| `apps/api/tests/booking.test.ts` | Integration | 17 |
-| `apps/api/tests/booking-idempotency.test.ts` | Integration | 11 |
-| `apps/api/tests/booking-concurrency.test.ts` | Concurrency | 9 |
-| **Total Vitest** | | **599** |
-| `scripts/smoke/run-all.ps1` | E2E (Smoke) | **164 assertions** |
+| `apps/worker/tests/booking-reminder.test.ts` | Integration | 11 |
+| `apps/worker/tests/jobs.test.ts` | Integration | 15 |
+| `apps/worker/tests/scheduler.test.ts` | Integration | 1 |
+| `packages/booking-core/tests/transition-booking.use-case.test.ts` | Unit | 30 |
+| `packages/config/tests/env-schema.test.ts` | Unit | 10 |
+| `packages/database/tests/client.test.ts` | Integration | 11 |
+| `packages/queue/tests/booking-queue.test.ts` | Integration | 28 |
+| `packages/redis/tests/client.test.ts` | Integration | 12 |
+| `packages/shared/tests/errors.test.ts` | Unit | 54 |
+| `packages/shared/tests/result.test.ts` | Unit | 29 |
+| `packages/shared/tests/time.test.ts` | Unit | 52 |
+| **Total Vitest** | | **750** |
 
----
+
+## Security & Dependency Audit
+
+> **Security audit:** See [docs/sca-report.md](docs/sca-report.md) for the accepted Zod advisory (`GHSA-MRHX-C7XC-M3W5`). This is a documented residual risk, not a clean-audit or vulnerability-free claim.
 
 ## Phase Roadmap
 
@@ -673,7 +709,7 @@ The table below records the Phase 6 baseline: 599 tests and 164 E2E smoke assert
 | 4 | Availability Engine | ✅ Complete |
 | 5 | Booking Engine | ✅ Complete |
 | 6 | V1 Operational Reliability | ✅ Complete |
-| 7 | Quality & Handover | 🟡 In Progress |
+| 7 | Quality & Handover | ✅ Complete |
 
 ---
 
