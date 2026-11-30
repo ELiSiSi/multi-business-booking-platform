@@ -39,8 +39,9 @@ addressed by upgrading to `zod@4.6.7`.
   calendar-date validation, and availability cache invalidation
   have regression-test coverage.
 
-The CI audit policy is being updated to reject every reported
-advisory. Its next GitHub Actions run will verify the updated gate.
+The strict CI audit gate was verified by GitHub Actions run #37
+on commit `a2a388c` (run ID `46445707005`). The workflow job
+completed successfully, including the dependency audit step.
 
 ## 4. Audit Artifacts
 

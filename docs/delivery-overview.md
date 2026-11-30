@@ -285,13 +285,13 @@ The integration suite requires PostgreSQL and Redis to be available. Follow `doc
 
 ### Latest recorded CI evidence
 
-As of 2026-11-30, GitHub Actions run **#33** completed successfully:
+As of 2026-11-30, GitHub Actions run **#37** completed successfully:
 
-- **Commit tested:** `a1af17a`
+- **Commit tested:** `a2a388c`
 - **Test files:** 32 passed / 32 total
-- **Tests:** 750 passed / 750 total
-- **Artifact:** `reservio-ci-evidence-46366040213`
-- **Run:** [GitHub Actions — 46366040213](https://github.com/ELiSiSi/multi-business-booking-platform/actions/runs/46366040213)
+- **Tests:** 760 passed / 760 total
+- **Artifact:** `reservio-ci-evidence-46445707005` (66.4 KB)
+- **Run:** [GitHub Actions — 46445707005](https://github.com/ELiSiSi/multi-business-booking-platform/actions/runs/46445707005)
 
 The workflow performs frozen-lockfile dependency installation, Prisma Client generation, build, database migrations, type checking, Vitest, dependency audit, and CI evidence artifact upload.
 

@@ -242,13 +242,13 @@ No. The current reminder job records an idempotent `booking.reminder_sent` audit
 
 **Suggested answer (English):**
 
-The reported successful workflow completed dependency installation with a frozen lockfile, Prisma Client generation, build, database migrations, type checking, Vitest, dependency audit, and evidence artifact upload. The reported test summary was 750 tests passing across 32 test files. This proves the configured CI checks passed for that commit; it does not prove production deployment readiness.
+The reported successful workflow completed dependency installation with a frozen lockfile, Prisma Client generation, build, database migrations, type checking, Vitest, dependency audit, and evidence artifact upload. The reported test summary was 760 tests passing across 32 test files. GitHub Actions run #37 (ID `46445707005`) tested commit `a2a388c`. This proves the configured CI checks passed for that commit; it does not prove production deployment readiness.
 
 **الشرح بالعربي:**
 
 الـ CI الأخضر معناه إن خطوات الـ Pipeline والاختبارات المحددة نجحت. مش معناه إن المشروع اتنشر Production أو إن كل متطلبات التشغيل الفعلي اتجهزت.
 
-**Evidence:** `.github/workflows/ci.yml`, `docs/acceptance/A1-A8.md`, GitHub Actions CI run #33/#34 as recorded in the handover.
+**Evidence:** `.github/workflows/ci.yml`, `docs/acceptance/A1-A8.md`, GitHub Actions CI run #37 (`46445707005`).
 
 ## Q20. What is the remaining dependency security risk?
 
@@ -298,7 +298,7 @@ My next priorities would be to add a real Worker process crash/restart integrati
 
 **الشرح بالعربي:**
 
-أولويات التطوير الجاية واضحة: اختبار استعادة Worker حقيقي، معالجة Zod، توصيل Provider للإشعارات، وتجهيز متطلبات النشر الفعلي.
+أولويات التطوير الجاية واضحة: اختبار استعادة Worker حقيقي، إعادة فحص الاعتماديات بعد تحديثها، توصيل Provider للإشعارات، وتجهيز متطلبات النشر الفعلي.
 
 **Evidence:** `docs/known-limitations.md` — Review Checklist for the Next Delivery Stage.
 
@@ -318,7 +318,7 @@ My next priorities would be to add a real Worker process crash/restart integrati
 | Worker retry | 3 attempts, exponential backoff, 5-second base delay. |
 | Backlog | 501 records: 500 on first sweep, 1 on second. |
 | Reminder | Audit-only; no external delivery. |
-| Test evidence | Latest local run: 760 tests / 32 files (2026-11-30); final CI rerun pending. |
+| Test evidence | GitHub Actions run #37: 760/760 tests across 32 files; build, typecheck and strict dependency audit passed. |
 | Known limits | No frontend, no independent real crash/restart test, no production deployment proof. |
 
 ## Defense Advice
