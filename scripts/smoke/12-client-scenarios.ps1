@@ -870,11 +870,11 @@ try {
         [string]::IsNullOrWhiteSpace($acao)
     )
 
-    # =============================================================    # G. Refresh token rotation and reuse detection
+    # =============================================================
+    # G. Refresh token rotation and family reuse detection
     # =============================================================
 
     if (-not [string]::IsNullOrWhiteSpace($initialRefresh)) {
-        # First refresh with the valid cookie.
         $refresh1 = Invoke-ApiFull `
             -Method POST `
             -Path "/api/v1/auth/refresh" `
@@ -891,34 +891,64 @@ try {
                 -not [string]::IsNullOrWhiteSpace($rotatedRefresh)
             )
 
-            # Reusing the old cookie must fail.
-            $refresh2 = Invoke-ApiFull `
-                -Method POST `
-                -Path "/api/v1/auth/refresh" `
-                -Headers @{ Cookie = "refresh_token=$initialRefresh" } `
-                -Body @{} `
-                -ContentType "application/json"
-
-            Assert-Status "Old refresh token rejected after rotation (401)" $refresh2.StatusCode 401
-
-            # Logout with the newly rotated cookie to revoke the active token.
             if (-not [string]::IsNullOrWhiteSpace($rotatedRefresh)) {
-                $logoutResp = Invoke-ApiFull `
+                # Reusing the old token must revoke its entire family.
+                $refresh2 = Invoke-ApiFull `
                     -Method POST `
-                    -Path "/api/v1/auth/logout" `
+                    -Path "/api/v1/auth/refresh" `
+                    -Headers @{ Cookie = "refresh_token=$initialRefresh" } `
+                    -Body @{} `
+                    -ContentType "application/json"
+
+                Assert-Status "Old refresh token rejected after rotation (401)" $refresh2.StatusCode 401
+
+                # The previously issued replacement must now also be rejected.
+                $familyReplay = Invoke-ApiFull `
+                    -Method POST `
+                    -Path "/api/v1/auth/refresh" `
                     -Headers @{ Cookie = "refresh_token=$rotatedRefresh" } `
                     -Body @{} `
                     -ContentType "application/json"
 
-                Assert-Status "Logout revokes the rotated refresh token (204)" $logoutResp.StatusCode 204
+                Assert-Status "Active replacement rejected after family revocation (401)" $familyReplay.StatusCode 401
+            }
+
+            # Use a separate login session to test normal logout.
+            $logoutLogin = Invoke-ApiFull `
+                -Method POST `
+                -Path "/api/v1/auth/login" `
+                -Body @{
+                    email = $Global:Smoke.AdminEmail
+                    password = $Global:Smoke.AdminPassword
+                }
+
+            Assert-Status "Login for independent logout test (200)" $logoutLogin.StatusCode 200
+
+            if ($logoutLogin.StatusCode -eq 200) {
+                $logoutRefresh = Get-RefreshCookieValue -Headers $logoutLogin.Headers
+
+                Assert-True "Independent logout refresh cookie received" (
+                    -not [string]::IsNullOrWhiteSpace($logoutRefresh)
+                )
+
+                if (-not [string]::IsNullOrWhiteSpace($logoutRefresh)) {
+                    $logoutResp = Invoke-ApiFull `
+                        -Method POST `
+                        -Path "/api/v1/auth/logout" `
+                        -Headers @{ Cookie = "refresh_token=$logoutRefresh" } `
+                        -Body @{} `
+                        -ContentType "application/json"
+
+                    Assert-Status "Logout revokes active refresh token (204)" $logoutResp.StatusCode 204
+                }
             }
         }
         else {
-            Write-Host "  [SKIP] Reuse detection test skipped because first refresh failed." -ForegroundColor Yellow
+            Write-Host "  [SKIP] Family reuse detection skipped because first refresh failed." -ForegroundColor Yellow
         }
     }
     else {
-        Write-Host "  [SKIP] Refresh rotation tests skipped because no refresh cookie was received." -ForegroundColor Yellow
+        Write-Host "  [SKIP] Refresh rotation tests skipped because no initial refresh cookie was received." -ForegroundColor Yellow
     }
 }
 catch {

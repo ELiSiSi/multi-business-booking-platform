@@ -1,8 +1,13 @@
-﻿import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+﻿
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@reservio/database';
 
-import { Argon2PasswordHasher, generateRefreshToken } from '../identity/use-cases/_support.js';
+import {
+  Argon2PasswordHasher,
+  generateRefreshToken,
+} from '../identity/use-cases/_support.js';
 import { InvalidRefreshTokenError } from '../identity/use-cases/identity.errors.js';
 import { RefreshTokenUseCase } from '../identity/use-cases/refresh-token.use-case.js';
 import { UserRepository } from '../identity/repositories/user.repository.js';
@@ -19,6 +24,7 @@ describe('RefreshTokenUseCase — concurrent rotation (integration)', () => {
   let userId: string;
   let tokenId: string;
   let rawToken: string;
+  let familyId: string;
 
   beforeAll(async () => {
     await prisma.$connect();
@@ -28,20 +34,23 @@ describe('RefreshTokenUseCase — concurrent rotation (integration)', () => {
     await prisma.refreshToken.deleteMany({
       where: { user: { email: { startsWith: TEST_PREFIX } } },
     });
+
     await prisma.user.deleteMany({
       where: { email: { startsWith: TEST_PREFIX } },
     });
 
     const user = await prisma.user.create({
       data: {
-        email: `${TEST_PREFIX}${Date.now()}@example.com`,
+        email: `${TEST_PREFIX}${Date.now()}-${randomUUID()}@example.com`,
         passwordHash: await hasher.hash('pw'),
         fullName: 'Rotate Test',
         role: 'customer',
         status: 'ACTIVE',
       },
     });
+
     userId = user.id;
+    familyId = randomUUID();
 
     const fresh = generateRefreshToken();
     rawToken = fresh.raw;
@@ -49,10 +58,12 @@ describe('RefreshTokenUseCase — concurrent rotation (integration)', () => {
     const row = await prisma.refreshToken.create({
       data: {
         userId,
+        familyId,
         tokenHash: fresh.hash,
         expiresAt: fresh.expiresAt,
       },
     });
+
     tokenId = row.id;
   });
 
@@ -60,9 +71,11 @@ describe('RefreshTokenUseCase — concurrent rotation (integration)', () => {
     await prisma.refreshToken.deleteMany({
       where: { user: { email: { startsWith: TEST_PREFIX } } },
     });
+
     await prisma.user.deleteMany({
       where: { email: { startsWith: TEST_PREFIX } },
     });
+
     await prisma.$disconnect();
   });
 
@@ -82,31 +95,53 @@ describe('RefreshTokenUseCase — concurrent rotation (integration)', () => {
     expect(rejection.reason).toBeInstanceOf(InvalidRefreshTokenError);
   });
 
-  it('after the race: old token revoked, exactly one replacement exists', async () => {
+  it('after concurrent reuse: the entire family is revoked', async () => {
     await Promise.allSettled([
       useCase.execute({ rawRefreshToken: rawToken }),
       useCase.execute({ rawRefreshToken: rawToken }),
     ]);
 
-    const old = await prisma.refreshToken.findUnique({
-      where: { id: tokenId },
-    });
-    expect(old).not.toBeNull();
-    expect(old!.revokedAt).not.toBeNull();
-    expect(old!.replacedById).not.toBeNull();
-
     const all = await prisma.refreshToken.findMany({
-      where: { userId },
+      where: { familyId },
     });
+
     expect(all).toHaveLength(2);
+    expect(all.every((token) => token.revokedAt !== null)).toBe(true);
+
+    const old = all.find((token) => token.id === tokenId);
+
+    expect(old).toBeDefined();
+    expect(old!.replacedById).not.toBeNull();
   });
 
-  it('sequential refresh: second call with same token → INVALID_REFRESH_TOKEN', async () => {
-    await useCase.execute({ rawRefreshToken: rawToken });
+  it('sequential reuse of the old token revokes its active replacement', async () => {
+    const { newRefreshToken } = await useCase.execute({
+      rawRefreshToken: rawToken,
+    });
+
+    const beforeReuse = await prisma.refreshToken.findMany({
+      where: { familyId },
+    });
+
+    expect(beforeReuse).toHaveLength(2);
+    expect(
+      beforeReuse.some((token) => token.revokedAt === null),
+    ).toBe(true);
 
     await expect(
       useCase.execute({ rawRefreshToken: rawToken }),
     ).rejects.toBeInstanceOf(InvalidRefreshTokenError);
+
+    await expect(
+      useCase.execute({ rawRefreshToken: newRefreshToken }),
+    ).rejects.toBeInstanceOf(InvalidRefreshTokenError);
+
+    const afterReuse = await prisma.refreshToken.findMany({
+      where: { familyId },
+    });
+
+    expect(afterReuse).toHaveLength(2);
+    expect(afterReuse.every((token) => token.revokedAt !== null)).toBe(true);
   });
 
   it('the returned replacement token can be used for the next refresh', async () => {
@@ -120,6 +155,13 @@ describe('RefreshTokenUseCase — concurrent rotation (integration)', () => {
 
     expect(second.user.id).toBe(userId);
     expect(second.newRefreshToken).toBeTruthy();
+
+    const all = await prisma.refreshToken.findMany({
+      where: { familyId },
+    });
+
+    expect(all).toHaveLength(3);
+    expect(all.every((token) => token.familyId === familyId)).toBe(true);
   });
 
   it('10 concurrent refreshes → exactly 1 succeeds, 9 fail', async () => {
@@ -134,6 +176,7 @@ describe('RefreshTokenUseCase — concurrent rotation (integration)', () => {
 
     expect(fulfilled).toHaveLength(1);
     expect(rejected).toHaveLength(9);
+
     expect(
       rejected.every(
         (r) =>
@@ -141,5 +184,12 @@ describe('RefreshTokenUseCase — concurrent rotation (integration)', () => {
           InvalidRefreshTokenError,
       ),
     ).toBe(true);
+
+    const all = await prisma.refreshToken.findMany({
+      where: { familyId },
+    });
+
+    expect(all.length).toBeGreaterThanOrEqual(2);
+    expect(all.every((token) => token.revokedAt !== null)).toBe(true);
   });
 });

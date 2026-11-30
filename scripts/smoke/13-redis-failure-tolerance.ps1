@@ -625,9 +625,9 @@ function Invoke-B03RedisFailureToleranceSmoke {
             -Headers $customerAuth
 
         Assert-Status `
-            "Read committed booking while Redis is DOWN" `
+            "Protected booking read fails closed while Redis is DOWN (503)" `
             $myBookings.StatusCode `
-            200
+            503
 
         if ($myBookings.StatusCode -eq 200) {
 

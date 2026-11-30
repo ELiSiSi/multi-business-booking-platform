@@ -42,6 +42,7 @@ enum UserStatus {
 model RefreshToken {
   id           String    @id @default(uuid()) @db.Uuid
   userId       String    @db.Uuid
+  familyId     String    @db.Uuid
   tokenHash    String    @unique
   expiresAt    DateTime
   revokedAt    DateTime?
@@ -53,6 +54,7 @@ model RefreshToken {
 
   @@index([userId])
   @@index([expiresAt])
+  @@index([familyId, revokedAt])
   @@map("RefreshToken")
 }
 

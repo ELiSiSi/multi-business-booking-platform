@@ -1,4 +1,4 @@
-﻿services:
+services:
   postgres:
     image: postgres:16-alpine
     container_name: reservio-postgres
@@ -55,7 +55,7 @@
       DATABASE_URL: postgresql://${POSTGRES_USER:-reservio}:${POSTGRES_PASSWORD:-reservio}@postgres:5432/${POSTGRES_DB:-reservio}
       REDIS_URL: redis://redis:6379
     ports:
-      - "3000:3000"
+      - "3002:3000"
     depends_on:
       postgres:
         condition: service_healthy

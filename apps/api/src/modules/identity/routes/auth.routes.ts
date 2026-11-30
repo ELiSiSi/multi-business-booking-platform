@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 
 import { generateRefreshToken, REFRESH_TOKEN_TTL_S } from '../use-cases/_support.js';
@@ -116,9 +117,11 @@ export function registerAuthRoutes(
       const user = await identity.register.execute(body);
       const accessToken = app.jwt.sign({ sub: user.id, role: user.role });
 
+      const familyId = randomUUID();
       const fresh = generateRefreshToken();
       await identity.refreshTokens.create({
         userId: user.id,
+        familyId,
         tokenHash: fresh.hash,
         expiresAt: fresh.expiresAt,
         userAgent: request.headers['user-agent'],
@@ -151,9 +154,11 @@ export function registerAuthRoutes(
       const user = await identity.login.execute(body);
       const accessToken = app.jwt.sign({ sub: user.id, role: user.role });
 
+      const familyId = randomUUID();
       const fresh = generateRefreshToken();
       await identity.refreshTokens.create({
         userId: user.id,
+        familyId,
         tokenHash: fresh.hash,
         expiresAt: fresh.expiresAt,
         userAgent: request.headers['user-agent'],

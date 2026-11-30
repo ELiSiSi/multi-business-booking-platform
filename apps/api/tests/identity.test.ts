@@ -24,7 +24,10 @@ import { RefreshTokenUseCase } from '../src/modules/identity/use-cases/refresh-t
 import { LogoutUseCase } from '../src/modules/identity/use-cases/logout.use-case.js';
 
 import type { UserRepository } from '../src/modules/identity/repositories/user.repository.js';
-import type { RefreshTokenRepository } from '../src/modules/identity/repositories/refresh-token.repository.js';
+import {
+  RefreshTokenRotationConflictError,
+  type RefreshTokenRepository,
+} from '../src/modules/identity/repositories/refresh-token.repository.js';
 
 function makeUser(overrides: Partial<User> = {}): User {
   return {
@@ -44,6 +47,7 @@ function makeToken(overrides: Partial<RefreshToken> = {}): RefreshToken {
   return {
     id: 'token-1',
     userId: 'user-1',
+    familyId: 'family-1',
     tokenHash: 'hash-1',
     expiresAt: new Date(Date.now() + 60_000),
     revokedAt: null,
@@ -367,6 +371,7 @@ describe('RefreshTokenUseCase', () => {
       create: vi.fn(),
       rotate: vi.fn(),
       revoke: vi.fn(),
+      revokeFamily: vi.fn(),
     } as unknown as RefreshTokenRepository;
 
     useCase = new RefreshTokenUseCase(users, tokens);
@@ -388,6 +393,45 @@ describe('RefreshTokenUseCase', () => {
     await expect(
       useCase.execute({ rawRefreshToken: 'revoked' }),
     ).rejects.toBeInstanceOf(InvalidRefreshTokenError);
+  });
+
+  it('revokes the entire family when a revoked token is reused', async () => {
+    (tokens.findByHash as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeToken({
+        revokedAt: new Date(),
+        familyId: 'family-1',
+      }),
+    );
+
+    (tokens.revokeFamily as ReturnType<typeof vi.fn>).mockResolvedValue(2);
+
+    await expect(
+      useCase.execute({ rawRefreshToken: 'reused-old-token' }),
+    ).rejects.toBeInstanceOf(InvalidRefreshTokenError);
+
+    expect(tokens.revokeFamily).toHaveBeenCalledWith('family-1');
+    expect(users.findById).not.toHaveBeenCalled();
+    expect(tokens.rotate).not.toHaveBeenCalled();
+  });
+
+  it('revokes the family when concurrent rotation detects token reuse', async () => {
+    (tokens.findByHash as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeToken({ familyId: 'family-1' }),
+    );
+
+    (users.findById as ReturnType<typeof vi.fn>).mockResolvedValue(makeUser());
+
+    (tokens.rotate as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new RefreshTokenRotationConflictError(),
+    );
+
+    (tokens.revokeFamily as ReturnType<typeof vi.fn>).mockResolvedValue(1);
+
+    await expect(
+      useCase.execute({ rawRefreshToken: 'concurrently-reused-token' }),
+    ).rejects.toBeInstanceOf(InvalidRefreshTokenError);
+
+    expect(tokens.revokeFamily).toHaveBeenCalledWith('family-1');
   });
 
   it('rejects an expired token', async () => {
@@ -434,6 +478,7 @@ describe('RefreshTokenUseCase', () => {
     const rotateArg = (tokens.rotate as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(rotateArg.oldId).toBe('token-1');
     expect(rotateArg.newToken.userId).toBe('user-1');
+    expect(rotateArg.newToken.familyId).toBe('family-1');
   });
 
   it('hashes the presented token before lookup', async () => {

@@ -1,4 +1,5 @@
-﻿import { prisma, type RefreshToken } from '@reservio/database';
+﻿
+import { prisma, type RefreshToken } from '@reservio/database';
 
 export class RefreshTokenRotationConflictError extends Error {
   constructor() {
@@ -9,6 +10,7 @@ export class RefreshTokenRotationConflictError extends Error {
 
 export interface CreateRefreshTokenInput {
   userId: string;
+  familyId: string;
   tokenHash: string;
   expiresAt: Date;
   userAgent?: string;
@@ -28,6 +30,7 @@ export class RefreshTokenRepository {
     return prisma.refreshToken.create({
       data: {
         userId: input.userId,
+        familyId: input.familyId,
         tokenHash: input.tokenHash,
         expiresAt: input.expiresAt,
         userAgent: input.userAgent,
@@ -40,6 +43,7 @@ export class RefreshTokenRepository {
       const newToken = await tx.refreshToken.create({
         data: {
           userId: input.newToken.userId,
+          familyId: input.newToken.familyId,
           tokenHash: input.newToken.tokenHash,
           expiresAt: input.newToken.expiresAt,
           userAgent: input.newToken.userAgent,
@@ -63,6 +67,20 @@ export class RefreshTokenRepository {
 
       return newToken;
     });
+  }
+
+  async revokeFamily(familyId: string): Promise<number> {
+    const result = await prisma.refreshToken.updateMany({
+      where: {
+        familyId,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: new Date(),
+      },
+    });
+
+    return result.count;
   }
 
   async revoke(id: string): Promise<void> {
