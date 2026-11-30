@@ -1,3 +1,4 @@
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 
@@ -22,6 +23,7 @@ let locationId: string;
 let serviceId: string;
 let resourceAId: string;
 let resourceBId: string;
+let resourceCId: string;
 
 async function registerAndLogin(
   email: string,
@@ -126,6 +128,7 @@ beforeAll(async () => {
   });
   serviceId = (svcRes.json() as { data: { id: string } }).data.id;
 
+  // Resource A: no buffer.
   const resARes = await app.inject({
     method: 'POST',
     url: `/businesses/${businessId}/locations/${locationId}/resources`,
@@ -134,6 +137,7 @@ beforeAll(async () => {
   });
   resourceAId = (resARes.json() as { data: { id: string } }).data.id;
 
+  // Resource B: no buffer.
   const resBRes = await app.inject({
     method: 'POST',
     url: `/businesses/${businessId}/locations/${locationId}/resources`,
@@ -142,42 +146,73 @@ beforeAll(async () => {
   });
   resourceBId = (resBRes.json() as { data: { id: string } }).data.id;
 
+  // Resource C: 15-minute trailing buffer.
+  const resCRes = await app.inject({
+    method: 'POST',
+    url: `/businesses/${businessId}/locations/${locationId}/resources`,
+    headers: authHeader(admin),
+    payload: { name: 'Res C - 15m buffer', bufferMinutes: 15 },
+  });
+
+  expect(resCRes.statusCode).toBe(201);
+  resourceCId = (resCRes.json() as { data: { id: string } }).data.id;
+
+  // Link Resource A to the service.
   await app.inject({
     method: 'POST',
     url: `/businesses/${businessId}/locations/${locationId}/services/${serviceId}/resources/${resourceAId}`,
     headers: authHeader(admin),
   });
+
+  // Link Resource B to the service.
   await app.inject({
     method: 'POST',
     url: `/businesses/${businessId}/locations/${locationId}/services/${serviceId}/resources/${resourceBId}`,
     headers: authHeader(admin),
   });
 
+  // Link Resource C to the service.
+  await app.inject({
+    method: 'POST',
+    url: `/businesses/${businessId}/locations/${locationId}/services/${serviceId}/resources/${resourceCId}`,
+    headers: authHeader(admin),
+  });
+
   await seedAllWeek(resourceAId);
   await seedAllWeek(resourceBId);
+  await seedAllWeek(resourceCId);
 });
 
 afterAll(async () => {
   await prisma.booking.deleteMany({ where: { businessId } });
+
   await prisma.idempotencyKey.deleteMany({
     where: { actorId: { in: [admin.id, customerA.id, customerB.id] } },
   });
+
   await prisma.availabilityRule.deleteMany({
-    where: { resourceId: { in: [resourceAId, resourceBId] } },
+    where: {
+      resourceId: { in: [resourceAId, resourceBId, resourceCId] },
+    },
   });
+
   await prisma.serviceResource.deleteMany({
     where: { service: { location: { businessId } } },
   });
+
   await prisma.service.deleteMany({
     where: { location: { businessId } },
   });
+
   await prisma.resource.deleteMany({
     where: { location: { businessId } },
   });
+
   await prisma.location.deleteMany({ where: { businessId } });
   await prisma.business.delete({ where: { id: businessId } });
 
   const ids = [admin.id, customerA.id, customerB.id];
+
   await prisma.refreshToken.deleteMany({ where: { userId: { in: ids } } });
   await prisma.user.deleteMany({ where: { id: { in: ids } } });
 
@@ -185,7 +220,7 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
-describe('Booking concurrency — 20 parallel requests', () => {
+describe('Booking concurrency - 20 parallel requests', () => {
   it('same resource + same time slot: exactly 1 success, 19 conflicts', async () => {
     const START = '2029-06-05T10:00:00.000Z';
 
@@ -205,6 +240,7 @@ describe('Booking concurrency — 20 parallel requests', () => {
     const dbCount = await prisma.booking.count({
       where: { resourceId: resourceAId, startAt: new Date(START) },
     });
+
     expect(dbCount).toBe(1);
   });
 
@@ -247,16 +283,16 @@ describe('Booking concurrency — 20 parallel requests', () => {
     const countA = await prisma.booking.count({
       where: { resourceId: resourceAId, startAt: new Date(START) },
     });
+
     const countB = await prisma.booking.count({
       where: { resourceId: resourceBId, startAt: new Date(START) },
     });
+
     expect(countA).toBe(1);
     expect(countB).toBe(1);
   });
 
   it('same resource + partially overlapping slots: only the first in DB wins', async () => {
-    const START = '2029-09-05T10:00:00.000Z';
-
     const overlappingStarts = [
       '2029-09-05T10:00:00.000Z',
       '2029-09-05T10:05:00.000Z',
@@ -285,6 +321,87 @@ describe('Booking concurrency — 20 parallel requests', () => {
         endAt: { lte: new Date('2029-09-05T11:15:00Z') },
       },
     });
+
+    expect(dbCount).toBe(1);
+  });
+
+  it('enforces the 15-minute trailing buffer and allows the exact boundary', async () => {
+    const first = await bookAt(
+      customerA,
+      resourceCId,
+      '2029-10-05T10:00:00.000Z',
+    );
+
+    expect(first.statusCode).toBe(201);
+
+    // Five minutes before the allowed boundary: conflict.
+    const insideBuffer = await bookAt(
+      customerB,
+      resourceCId,
+      '2029-10-05T10:40:00.000Z',
+    );
+
+    expect(insideBuffer.statusCode).toBe(409);
+
+    // Exactly at endAt + bufferMinutes: allowed.
+    const atBoundary = await bookAt(
+      customerB,
+      resourceCId,
+      '2029-10-05T10:45:00.000Z',
+    );
+
+    expect(atBoundary.statusCode).toBe(201);
+
+    const dbCount = await prisma.booking.count({
+      where: {
+        resourceId: resourceCId,
+        startAt: {
+          gte: new Date('2029-10-05T10:00:00.000Z'),
+          lt: new Date('2029-10-05T11:00:00.000Z'),
+        },
+      },
+    });
+
+    expect(dbCount).toBe(2);
+  });
+
+  it('same resource + 15-minute buffer: only 1 of 20 overlapping requests wins', async () => {
+    const overlappingStarts = [
+      '2029-11-05T10:00:00.000Z',
+      '2029-11-05T10:30:00.000Z',
+      '2029-11-05T10:35:00.000Z',
+      '2029-11-05T10:40:00.000Z',
+    ];
+
+    const requests = Array.from({ length: 20 }, (_, i) => {
+      const startAt = overlappingStarts[i % overlappingStarts.length]!;
+
+      return bookAt(
+        i % 2 === 0 ? customerA : customerB,
+        resourceCId,
+        startAt,
+      );
+    });
+
+    const results = await Promise.all(requests);
+    const statuses = results.map((result) => result.statusCode);
+
+    const successCount = statuses.filter((status) => status === 201).length;
+    const conflictCount = statuses.filter((status) => status === 409).length;
+
+    expect(successCount).toBe(1);
+    expect(conflictCount).toBe(19);
+
+    const dbCount = await prisma.booking.count({
+      where: {
+        resourceId: resourceCId,
+        startAt: {
+          gte: new Date('2029-11-05T10:00:00.000Z'),
+          lt: new Date('2029-11-05T11:00:00.000Z'),
+        },
+      },
+    });
+
     expect(dbCount).toBe(1);
   });
 });
