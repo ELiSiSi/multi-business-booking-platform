@@ -286,3 +286,23 @@ describe('runBookingReminder', () => {
     expect(cancelledEvents.length).toBe(0);
   });
 });
+
+it('is idempotent when two reminder runs execute concurrently', async () => {
+  const bookingId = await createConfirmedBooking({
+    startAtOffsetMs: 20 * 60_000,
+  });
+
+  await Promise.all([
+    runBookingReminder(),
+    runBookingReminder(),
+  ]);
+
+  const events = await prisma.auditEvent.findMany({
+    where: {
+      bookingId,
+      action: 'booking.reminder_sent',
+    },
+  });
+
+  expect(events).toHaveLength(1);
+});

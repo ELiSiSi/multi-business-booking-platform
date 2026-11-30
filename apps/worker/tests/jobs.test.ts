@@ -574,45 +574,67 @@ describe('runPendingBookingExpiration — concurrency', () => {
 });
 
 // --------------------------------------------------
-// Multiple Customers / Realistic Workload
+// Backlog Pagination — More Than 500 Bookings
 // --------------------------------------------------
-
-describe('runPendingBookingExpiration — multiple customers', () => {
+// IMPORTANT:
+// This test creates bookings in the shared PostgreSQL database.
+// The running worker container uses the same database and its
+// scheduled expiration job may process these bookings concurrently,
+// causing flaky sweep counts.
+//
+// Before running the full test suite locally:
+//   docker compose stop worker
+//   pnpm test:quiet
+//   docker compose start worker
+describe('runPendingBookingExpiration — backlog pagination', () => {
   it(
-    'processes 100 expired bookings belonging to 100 different customers',
+    'drains 501 expired bookings across two sweeps',
     async () => {
       const { customerIds, bookingIds } =
-        await createBulkExpiredBookings(100);
+        await createBulkExpiredBookings(501);
 
-      expect(customerIds).toHaveLength(100);
-      expect(bookingIds).toHaveLength(100);
+      expect(customerIds).toHaveLength(501);
+      expect(bookingIds).toHaveLength(501);
 
-      const result = await runPendingBookingExpiration();
+      // First sweep: process the maximum batch size.
+      const firstSweep = await runPendingBookingExpiration();
 
-      expect(result.scanned).toBeGreaterThanOrEqual(100);
-      expect(result.cancelled).toBeGreaterThanOrEqual(100);
+      expect(firstSweep.scanned).toBe(500);
+      expect(firstSweep.cancelled).toBe(500);
 
-      const cancelledCount =
-        await getExpiredBookingCount(bookingIds);
+      expect(
+        await getExpiredBookingCount(bookingIds),
+      ).toBe(500);
 
-      expect(cancelledCount).toBe(100);
+      // Second sweep: process the remaining booking.
+      const secondSweep = await runPendingBookingExpiration();
+
+      expect(secondSweep.scanned).toBe(1);
+      expect(secondSweep.cancelled).toBe(1);
+
+      expect(
+        await getExpiredBookingCount(bookingIds),
+      ).toBe(501);
 
       const events = await prisma.auditEvent.findMany({
         where: {
           bookingId: { in: bookingIds },
           action: 'booking.cancelled',
         },
+        select: {
+          bookingId: true,
+        },
       });
 
-      expect(events).toHaveLength(100);
+      expect(events).toHaveLength(501);
 
       const uniqueBookingIds = new Set(
         events.map((event) => event.bookingId),
       );
 
-      expect(uniqueBookingIds.size).toBe(100);
+      expect(uniqueBookingIds.size).toBe(501);
     },
-    120_000,
+    300_000,
   );
 });
 
