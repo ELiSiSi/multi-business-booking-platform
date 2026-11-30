@@ -1,7 +1,6 @@
 # Reservio — Multi-Business Booking Platform
 
-> **Status:** Phase 6 (Operational Reliability) complete · **599 tests** passing · **164 smoke assertions** green  
-> Next milestone: Phase 7 — Quality & Handover
+> **Status:** Phase 7 (Quality & Handover) in progress · **741 tests** passing across 31 test files
 
 ---
 
@@ -603,7 +602,7 @@ processes two repeatable jobs at a 60-second interval:
 | Job | Purpose |
 | --- | ------- |
 | `pending-expiration` | Cancels pending bookings whose `pendingExpiresAt` has passed |
-| `booking-reminder` | Writes a `booking.reminder_sent` audit event for confirmed bookings due |
+| `booking-reminder` | (Mock only) Records a `booking.reminder_sent` audit event; sends no email, SMS, or push notifications |
 
 Both jobs delegate state changes to the shared `TransitionBookingUseCase` in
 `packages/booking-core`. A worker retry cannot create a duplicate transition —
@@ -626,7 +625,11 @@ Use `postgres:5432` / `redis:6379` when everything runs inside Docker.
 
 ---
 
-## Test Coverage (Phase 6 — 599 tests, 100% pass)
+## Test Coverage
+
+Latest full Vitest run (Phase 7): **741 tests passed across 31 test files**.
+
+The table below records the Phase 6 baseline: 599 tests and 164 E2E smoke assertions.
 
 | File | Type | Count |
 | ---- | ---- | ----- |
@@ -670,7 +673,7 @@ Use `postgres:5432` / `redis:6379` when everything runs inside Docker.
 | 4 | Availability Engine | ✅ Complete |
 | 5 | Booking Engine | ✅ Complete |
 | 6 | V1 Operational Reliability | ✅ Complete |
-| 7 | Quality & Handover | ✅ Complete |
+| 7 | Quality & Handover | 🟡 In Progress |
 
 ---
 
@@ -688,3 +691,13 @@ Use `postgres:5432` / `redis:6379` when everything runs inside Docker.
 | `JWT_ISSUER` | No | `reservio` | JWT iss claim |
 | `JWT_AUDIENCE` | No | `reservio-api` | JWT aud claim |
 | `WORKER_CONCURRENCY` | No | `5` | BullMQ worker concurrency |
+
+### Booking Reminders (Mock Only)
+
+The `booking-reminder` worker job runs every minute and identifies upcoming confirmed bookings within each business's configured reminder lead time.
+
+For each eligible booking, it records an audit event with the action `booking.reminder_sent`. A database unique index ensures that only one reminder event is recorded per booking.
+
+**Important:** This is an audit-recording simulation only. The system does NOT send actual email, SMS, or push notifications.
+
+Real notification delivery can be integrated in the future through a dedicated notification transport abstraction.

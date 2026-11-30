@@ -32,7 +32,7 @@ Section 9 §4 and §6 of the design describe the following flow:
 
 ---
 
-## 9. Deviation 5 — Redis Availability Cache TTL: 60s vs 90s
+## 3. Deviation 5 — Redis Availability Cache TTL: 60s vs 90s
 
 ### Problem
 
@@ -67,7 +67,7 @@ The implementation now uses `TTL_SECONDS = 90` in
 
 ---
 
-## 10. Deviation 6 — `protectedSlot` as Inline Expression, Not a Generated Column
+## 4. Deviation 6 — `protectedSlot` as Inline Expression, Not a Generated Column
 
 ### Design Reference
 

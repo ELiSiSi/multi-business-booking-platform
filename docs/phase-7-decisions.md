@@ -101,3 +101,49 @@ experiences temporary outages, network partitions, or latency spikes.
 
 **Status:** Implemented & Verified (28 tests in `availability-cache.test.ts`, 15 in `jobs.test.ts`, and 13 in `health.test.ts`).
 
+
+---
+
+## ADR-7.6: Revalidate Current User Status and Role on Every Authenticated Request (B05b)
+
+**Decision:**
+
+1. Every authenticated request must first pass JWT verification, including signature, algorithm, issuer, and audience validation.
+2. The JWT subject (`sub`) identifies the user but is not the source of truth for current account status or authorization role.
+3. The authentication plugin loads the current user from PostgreSQL using the user ID and selects only `role` and `status`.
+4. Missing users and users whose status is not `ACTIVE` are rejected with `401 UNAUTHENTICATED`.
+5. The current database role is assigned to `request.actor`. Authorization must never rely on a potentially stale JWT role claim.
+6. `requireRole` performs authentication before checking the current database role. Authenticated users without the required role receive `403 FORBIDDEN`.
+7. Database failures propagate to the global error handler and must not be converted into authentication failures.
+
+**Revocation Semantics:**
+
+Account suspension, deletion, and role changes take effect on the first subsequent authenticated request after the database update is committed and visible to the authentication query.
+
+JWT expiration does not determine the revocation delay for account status or role changes.
+
+**Performance and Operational Cost:**
+
+- One PostgreSQL user lookup is performed for each authenticated request.
+- The lookup uses the user's ID and selects only the required authorization fields (`role` and `status`).
+- This introduces one additional database read per authenticated request.
+- Database connection-pool capacity and query latency must be considered when scaling authenticated request throughput.
+- Current implementation does not cache user status or role, avoiding stale authorization decisions caused by cache expiration or invalidation delays.
+
+**Future Scaling Considerations:**
+
+Any future caching or distributed authorization optimization must explicitly define its maximum acceptable revocation delay and preserve the security guarantees of this decision.
+
+**Rationale:**
+
+JWT claims can become stale after account suspension, deletion, or role changes. Revalidating the current account state ensures that authentication and authorization decisions reflect the latest database state rather than the token's original claims.
+
+**Verification Evidence:**
+
+- `apps/api/src/modules/integration/active-user.test.ts`: 19 passing tests.
+- `apps/api/src/modules/integration/refresh-rotation.test.ts`: 5 passing tests.
+- `apps/api/tests/rate-limit.test.ts`: 6 passing tests.
+- Full Vitest suite: 31 test files and 740 passing tests.
+- API TypeScript typecheck: passed.
+
+**Status:** Implemented & Verified.
