@@ -7,7 +7,11 @@ import { registerUserRoutes } from './routes/user.routes.js';
 export async function registerIdentityModule(
   app: FastifyInstance,
 ): Promise<void> {
-  const identity = await buildIdentityModule();
+  const identity = await buildIdentityModule({
+    warn: (bindings, message) => {
+      app.log.warn(bindings, message);
+    },
+  });
 
   await app.register(
     async (scoped) => {
