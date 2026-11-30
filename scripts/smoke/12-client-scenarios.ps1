@@ -741,9 +741,36 @@ try {
     }
 
     # =============================================================
-    # F. CORS preflight
+    # F. CORS allowlist enforcement
     # =============================================================
 
+    # This origin is part of the development defaults in cors.ts.
+    $trustedOrigin = "http://localhost:5173"
+
+    $trustedCorsResp = Invoke-ApiFull `
+        -Method OPTIONS `
+        -Path "/api/v1/auth/login" `
+        -Headers @{
+            Origin                           = $trustedOrigin
+            "Access-Control-Request-Method"  = "POST"
+            "Access-Control-Request-Headers" = "content-type"
+        }
+
+    $trustedAcao = ""
+
+    if ($trustedCorsResp.Headers["Access-Control-Allow-Origin"]) {
+        $trustedAcao = [string]$trustedCorsResp.Headers["Access-Control-Allow-Origin"]
+    }
+
+    Assert-True "CORS preflight accepts an allowlisted origin" (
+        $trustedCorsResp.StatusCode -in @(200, 204)
+    )
+
+    Assert-True "CORS returns the configured trusted origin" (
+        $trustedAcao -eq $trustedOrigin
+    )
+
+    # An origin outside CORS_ORIGINS must not receive ACAO.
     $evilOrigin = "https://evil.example.com"
 
     $corsResp = Invoke-ApiFull `
@@ -761,27 +788,15 @@ try {
         $acao = [string]$corsResp.Headers["Access-Control-Allow-Origin"]
     }
 
-    if ($corsResp.StatusCode -in @(200, 204)) {
-        if ($acao -eq $evilOrigin) {
-            # Development configurations may intentionally reflect origins.
-            # This is not treated as a passing security assertion.
-            Write-Finding "Server reflects an untrusted Origin; verify production CORS allowlist" "S8"
-        }
-        elseif ($acao -eq '*') {
-            Write-Finding "CORS wildcard is enabled; verify production configuration" "S8"
-        }
-        else {
-            Assert-True "CORS does not authorize the untrusted origin" (
-                [string]::IsNullOrWhiteSpace($acao) -or $acao -ne $evilOrigin
-            )
-        }
-    }
-    else {
-        Write-Host "  [INFO] CORS preflight returned status $($corsResp.StatusCode)." -ForegroundColor Gray
-    }
+    Assert-True "Untrusted CORS preflight is handled" (
+        $corsResp.StatusCode -ge 200 -and $corsResp.StatusCode -lt 500
+    )
 
-    # =============================================================
-    # G. Refresh token rotation and reuse detection
+    Assert-True "CORS does not authorize an untrusted origin" (
+        [string]::IsNullOrWhiteSpace($acao)
+    )
+
+    # =============================================================    # G. Refresh token rotation and reuse detection
     # =============================================================
 
     if (-not [string]::IsNullOrWhiteSpace($initialRefresh)) {
