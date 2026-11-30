@@ -1,4 +1,4 @@
-﻿FROM node:24-slim
+FROM node:24-slim
 
 RUN apt-get update -y && \
     apt-get install -y --no-install-recommends openssl ca-certificates && \
@@ -15,6 +15,7 @@ COPY packages/shared/package.json packages/shared/package.json
 COPY packages/database/package.json packages/database/package.json
 COPY packages/redis/package.json packages/redis/package.json
 COPY packages/queue/package.json packages/queue/package.json
+COPY packages/booking-core/package.json packages/booking-core/package.json
 
 RUN pnpm install --frozen-lockfile
 
