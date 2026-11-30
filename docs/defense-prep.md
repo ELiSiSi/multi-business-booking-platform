@@ -254,15 +254,19 @@ The reported successful workflow completed dependency installation with a frozen
 
 **Suggested answer (English):**
 
-One High-severity Zod advisory, `GHSA-MRHX-C7XC-M3W5`, remains documented and accepted as a residual risk in the SCA report. The CI audit explicitly recognizes that advisory and is configured to fail on unexpected additional findings or severities. Therefore, we do not claim a vulnerability-free dependency tree.
+No known vulnerabilities remain in the current dependency audit.
+As of the Zod upgrade to `4.6.7`, `pnpm audit` reports zero
+advisories. The previously accepted High-severity Zod advisory
+(`GHSA-MRHX-C7XC-M3W5`) is resolved. The CI audit gate rejects
+any newly reported advisory.
 
 **الشرح بالعربي:**
 
-فيه Advisory واحدة High في Zod موثقة ومقبولة مؤقتًا. الـ CI بيسمح بالاستثناء ده تحديدًا، لكن بيرفض ثغرات إضافية غير متوقعة. لازم نكون واضحين إن الـ Audit مش Clean بالكامل.
+مفيش ثغرات معروفة في نتيجة الـ audit الحالية.
+ترقية Zod إلى 4.6.7 عالجت الثغرة القديمة، والـ CI سيرفض
+أي Advisory جديد يظهر في فحص الاعتماديات.
 
-**Evidence:** `docs/sca-report.md`, `.github/workflows/ci.yml`, `docs/acceptance/A1-A8.md`.
-
-## Q21. Is the project production-ready?
+**Evidence:** `docs/sca-report.md`, `.github/workflows/ci.yml`.## Q21. Is the project production-ready?
 
 **Suggested answer (English):**
 
@@ -290,7 +294,7 @@ The current delivery scope is the backend platform: API, Worker, shared packages
 
 **Suggested answer (English):**
 
-My next priorities would be to add a real Worker process crash/restart integration test, resolve or reassess the accepted Zod advisory, implement a real notification transport if required, and complete the production deployment controls for the chosen environment.
+My next priorities would be to add a real Worker process crash/restart integration test, re-run the dependency audit after dependency changes, implement a real notification transport if required, and complete the production deployment controls for the chosen environment.
 
 **الشرح بالعربي:**
 
@@ -314,8 +318,8 @@ My next priorities would be to add a real Worker process crash/restart integrati
 | Worker retry | 3 attempts, exponential backoff, 5-second base delay. |
 | Backlog | 501 records: 500 on first sweep, 1 on second. |
 | Reminder | Audit-only; no external delivery. |
-| Test evidence | 750 tests / 32 test files in the reported CI summary. |
-| Known limits | No frontend, no independent real crash/restart test, accepted Zod advisory, no production deployment proof. |
+| Test evidence | Latest local run: 760 tests / 32 files (2026-11-30); final CI rerun pending. |
+| Known limits | No frontend, no independent real crash/restart test, no production deployment proof. |
 
 ## Defense Advice
 

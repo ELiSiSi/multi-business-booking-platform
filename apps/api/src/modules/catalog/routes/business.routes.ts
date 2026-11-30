@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 
+import type { AvailabilityCache } from '../../availability/repositories/availability-cache.js';
 import type {
   CreateBusinessUseCase,
   ListBusinessesUseCase,
@@ -10,6 +11,7 @@ export interface BusinessRoutesDeps {
   createBusiness: CreateBusinessUseCase;
   updateBusiness: UpdateBusinessUseCase;
   listBusinesses: ListBusinessesUseCase;
+  availabilityCache: AvailabilityCache;
 }
 
 const createBusinessBodySchema = {
@@ -163,6 +165,14 @@ export function buildBusinessRoutes(
             reminderLeadTimeMinutes: body.reminderLeadTimeMinutes,
           }),
         });
+
+        if (
+          body.timezone !== undefined ||
+          body.slotGranularityMinutes !== undefined ||
+          body.defaultBufferMinutes !== undefined
+        ) {
+          await deps.availabilityCache.invalidateForBusiness(params.id);
+        }
 
         reply.code(200).send({ data: result.business });
       },

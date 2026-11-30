@@ -10,8 +10,14 @@ const registerSchema = {
   body: {
     type: 'object',
     required: ['email', 'password', 'fullName'],
+    additionalProperties: false,
     properties: {
-      email: { type: 'string', minLength: 3, maxLength: 320 },
+      email: {
+        type: 'string',
+        format: 'email',
+        minLength: 3,
+        maxLength: 320,
+      },
       password: { type: 'string', minLength: 8, maxLength: 200 },
       fullName: { type: 'string', minLength: 1, maxLength: 200 },
     },
@@ -22,8 +28,14 @@ const loginSchema = {
   body: {
     type: 'object',
     required: ['email', 'password'],
+    additionalProperties: false,
     properties: {
-      email: { type: 'string', minLength: 1, maxLength: 320 },
+      email: {
+        type: 'string',
+        format: 'email',
+        minLength: 3,
+        maxLength: 320,
+      },
       password: { type: 'string', minLength: 1, maxLength: 200 },
     },
   },
@@ -48,7 +60,12 @@ function setRefreshCookie(reply: FastifyReply, raw: string): void {
 }
 
 function clearRefreshCookie(reply: FastifyReply): void {
-  reply.clearCookie(REFRESH_COOKIE, { path: REFRESH_COOKIE_PATH });
+  reply.clearCookie(REFRESH_COOKIE, {
+    path: REFRESH_COOKIE_PATH,
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+  });
 }
 
 function toPublicUser(user: {
@@ -69,6 +86,14 @@ export function registerAuthRoutes(
   app: FastifyInstance,
   identity: IdentityModule,
 ): void {
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (request.url.startsWith('/api/v1/auth')) {
+      reply.header('Cache-Control', 'no-store');
+    }
+
+    return payload;
+  });
+
   app.post(
     '/auth/register',
     {

@@ -306,7 +306,7 @@ Acceptance criteria A1–A8 and their evidence are recorded in [`docs/acceptance
 - Idempotency support reduces duplicate booking creation when clients retry requests.
 - PostgreSQL constraints and transactional locks provide the final booking-conflict protection.
 - Redis outages must not turn a committed PostgreSQL booking into a false booking failure; cache invalidation is treated as non-authoritative.
-- The CI dependency audit documents one accepted High-severity Zod advisory (`GHSA-mrhx-c7xc-m3w5`) in `docs/sca-report.md`. This is a recorded residual risk, not a claim of a vulnerability-free dependency tree.
+- Dependency audit: `pnpm audit` reports zero known vulnerabilities as of 2026-11-30.
 
 ## 10. Scope Boundaries and Handover Notes
 
@@ -316,7 +316,7 @@ The following are important boundaries of the current delivery:
 2. **Reminder delivery is not connected to an external notification provider.** The Worker records an audit event only; email, SMS, and push delivery require a future transport integration.
 3. **Worker crash/restart recovery after a real PostgreSQL or Redis outage is not independently simulated by the current acceptance tests.** Queue retry behavior, backlog pagination, scheduler idempotency, and job behavior are tested; do not represent those tests as a full process-crash recovery test.
 4. **Production deployment is not established by a successful CI run.** A deployment environment still needs secret management, TLS/ingress, backups and restore procedures, monitoring/alerting, and operational ownership.
-5. **One accepted High-severity Zod advisory remains documented** in the SCA report and should be re-evaluated during dependency maintenance.
+5. **Dependency audit is currently clean.** Local `pnpm audit` reported zero known vulnerabilities after upgrading Zod to 4.6.7.
 
 ## 11. Handover Checklist
 
@@ -327,7 +327,7 @@ The following are important boundaries of the current delivery:
 - [ ] Confirm health checks and API documentation are reachable in the target environment.
 - [ ] Confirm Worker startup, queue processing, and repeatable job registration.
 - [ ] Configure database backups, restore testing, logs, metrics, and alerting.
-- [ ] Review the accepted Zod advisory and the documented Worker crash/restart test limitation.
+- [ ] Re-run the dependency audit during future dependency maintenance.
 - [ ] Run the acceptance and smoke-test procedures appropriate to the target environment.
 
 ---

@@ -22,20 +22,15 @@ A green CI run is evidence that the configured build, typecheck, test, and audit
 | L-04 | Production deployment is not established by CI success or local Docker image builds. | CI and Docker builds are verified, but no production environment deployment evidence is recorded in this handover. | TLS/ingress, secret delivery, backups, restore, monitoring, alerting, scaling, and operational ownership remain environment-specific work. | Define a deployment target and complete a production-readiness review and deployment rehearsal. |
 | L-05 | The public availability query does not require JWT authentication. | `GET /api/v1/businesses/:businessId/locations/:locationId/resources/:resourceId/services/:serviceId/availability` has no route-level authentication hook and is intended for pre-login slot discovery. | Anonymous callers can query availability; request volume is controlled by rate limiting rather than user identity. | Keep the public design intentional; monitor abuse and tune IP-based rate limits and edge protection for the deployment environment. |
 
-## 3. Accepted Dependency Risk
+## 3. Dependency Audit Status
 
-### L-06 — Zod High-severity advisory
+As of 2026-11-30, `pnpm audit` reports no known vulnerabilities.
+The previously accepted Zod advisory
+(`GHSA-MRHX-C7XC-M3W5`) was resolved by upgrading to `zod@4.6.7`.
 
-- **Advisory:** `GHSA-MRHX-C7XC-M3W5`
-- **Package:** Zod
-- **Status:** Accepted and documented as a residual risk in `docs/sca-report.md`.
-- **Project handling:** The CI audit explicitly recognizes this documented advisory and fails on unexpected additional vulnerabilities or unexpected severities.
-
-This is not a clean-audit claim. The advisory remains open until the dependency is upgraded or the risk is otherwise resolved and the audit evidence is updated.
-
-**Follow-up:** Re-evaluate the upgrade path, validate compatibility with the environment schema, run the full test/build/typecheck suite, and update the SCA report after the change.
-
-## 4. Operational Behaviors and Trade-offs
+The dependency audit must be repeated during future dependency
+updates. A clean current audit is not a guarantee against future
+advisories.## 4. Operational Behaviors and Trade-offs
 
 ### 4.1 Redis and rate limiting
 
@@ -69,7 +64,7 @@ The following evidence is available in the repository:
 | Reminder logic/idempotency | `apps/worker/tests/booking-reminder.test.ts`. |
 | Acceptance mapping | `docs/acceptance/A1-A8.md`. |
 | Test execution guidance | `docs/testing.md`. |
-| Dependency advisory | `docs/sca-report.md`. |
+| Dependency audit | `docs/sca-report.md`. |
 
 ## 6. Explicit Non-Claims
 
@@ -79,8 +74,6 @@ The current handover does **not** claim that:
 - Reminder emails, SMS, or push notifications are sent.
 - A forced Worker process crash followed by recovery after a real PostgreSQL/Redis outage has been independently tested.
 - CI success proves production deployment, backups, restore, TLS, monitoring, or alerting are configured.
-- The dependency tree is vulnerability-free while the documented Zod advisory remains accepted.
-
 ## 7. Review Checklist for the Next Delivery Stage
 
 - [ ] Decide whether frontend delivery is in scope and define its separate acceptance criteria.
@@ -88,8 +81,7 @@ The current handover does **not** claim that:
 - [ ] Add a real Worker stop/restart integration scenario with a controlled dependency outage.
 - [ ] Define production secret management, TLS/ingress, database backup/restore, monitoring, alerting, and on-call ownership.
 - [ ] Reassess public availability rate limiting and the `skipOnError` trade-off for the target deployment.
-- [ ] Resolve or formally re-accept the Zod advisory during dependency review.
-
+- [ ] Re-run `pnpm audit` during dependency maintenance and investigate any new advisory.
 ---
 
 **Companion documents:** [Delivery Overview](delivery-overview.md) · [Architecture](architecture.md) · [Defense Preparation](defense-prep.md)

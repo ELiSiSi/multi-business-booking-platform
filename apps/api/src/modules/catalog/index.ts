@@ -148,6 +148,7 @@ export async function registerCatalogModule(
       createBusiness,
       updateBusiness,
       listBusinesses,
+      availabilityCache,
     }),
   );
 
@@ -157,6 +158,7 @@ export async function registerCatalogModule(
       updateLocation,
       getLocation,
       listLocations,
+      availabilityCache,
     }),
   );
 
@@ -185,6 +187,7 @@ export async function registerCatalogModule(
       assignResource,
       unassignResource,
       listServiceResources,
+      availabilityCache,
     }),
   );
 }

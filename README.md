@@ -1,6 +1,6 @@
 # Reservio — Multi-Business Booking Platform
 
-> **Status:** Phase 7 (Quality & Handover) complete · **750 tests** passing across 32 test files
+> **Status:** Phase 7 (Quality & Handover) complete · **760 tests** passing across 32 test files
 
 ---
 
@@ -649,7 +649,7 @@ Start with the [Handover Index](docs/handover-index.md), which maps the delivery
 
 - [Testing Guide](docs/testing.md) - local test execution, infrastructure prerequisites, and Worker coordination.
 - [Acceptance Evidence (A1-A8)](docs/acceptance/A1-A8.md) - acceptance criteria and recorded verification evidence.
-- [SCA Report](docs/sca-report.md) - dependency audit and the accepted Zod advisory.
+- [SCA Report](docs/sca-report.md) - dependency audit findings and remediation evidence.
 
 ## Test Coverage
 
@@ -662,11 +662,11 @@ The table below is generated from the successful Vitest JSON report and lists pa
 | `apps/api/src/modules/integration/active-user.test.ts` | Integration | 19 |
 | `apps/api/src/modules/integration/refresh-rotation.test.ts` | Integration | 5 |
 | `apps/api/tests/availability.test.ts` | Integration | 21 |
-| `apps/api/tests/availability-cache.test.ts` | Integration | 28 |
-| `apps/api/tests/availability-exceptions.test.ts` | Integration | 27 |
-| `apps/api/tests/availability-rules.test.ts` | Integration | 29 |
+| `apps/api/tests/availability-cache.test.ts` | Integration | 31 |
+| `apps/api/tests/availability-exceptions.test.ts` | Integration | 28 |
+| `apps/api/tests/availability-rules.test.ts` | Integration | 31 |
 | `apps/api/tests/availability-timezone.test.ts` | Integration | 4 |
-| `apps/api/tests/booking.test.ts` | Integration | 39 |
+| `apps/api/tests/booking.test.ts` | Integration | 42 |
 | `apps/api/tests/booking-concurrency.test.ts` | Concurrency | 6 |
 | `apps/api/tests/booking-idempotency.test.ts` | Integration | 9 |
 | `apps/api/tests/business.test.ts` | Integration | 16 |
@@ -680,7 +680,7 @@ The table below is generated from the successful Vitest JSON report and lists pa
 | `apps/api/tests/login-logger.test.ts` | Integration | 2 |
 | `apps/api/tests/rate-limit.test.ts` | Integration | 6 |
 | `apps/api/tests/slot-engine.test.ts` | Integration | 25 |
-| `apps/worker/tests/booking-reminder.test.ts` | Integration | 11 |
+| `apps/worker/tests/booking-reminder.test.ts` | Integration | 12 |
 | `apps/worker/tests/jobs.test.ts` | Integration | 15 |
 | `apps/worker/tests/scheduler.test.ts` | Integration | 1 |
 | `packages/booking-core/tests/transition-booking.use-case.test.ts` | Unit | 30 |
@@ -691,14 +691,13 @@ The table below is generated from the successful Vitest JSON report and lists pa
 | `packages/shared/tests/errors.test.ts` | Unit | 54 |
 | `packages/shared/tests/result.test.ts` | Unit | 29 |
 | `packages/shared/tests/time.test.ts` | Unit | 52 |
-| **Total Vitest** | | **750** |
-
-
+| **Total Vitest** | | **760** |
 ## Security & Dependency Audit
 
-> **Security audit:** See [docs/sca-report.md](docs/sca-report.md) for the accepted Zod advisory (`GHSA-MRHX-C7XC-M3W5`). This is a documented residual risk, not a clean-audit or vulnerability-free claim.
-
-## Phase Roadmap
+`pnpm audit` reports **zero known vulnerabilities** as of 2026-11-30.
+The previously accepted Zod advisory was resolved by upgrading
+to `zod@4.6.7`. CI enforces an audit gate that rejects any
+reported advisory.## Phase Roadmap
 
 | Phase | Module | Status |
 | ----- | ------ | ------ |

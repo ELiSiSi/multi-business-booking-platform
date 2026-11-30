@@ -30,8 +30,60 @@ All of the above are implemented. The deviations below are about
 
 Section 9 §4 and §6 of the design describe the following flow:
 
----
+- Per-booking delayed jobs scheduled at `pendingExpiresAt` and `reminderAt`.
+- The Worker processes each job at its scheduled time.
 
+### What Was Actually Implemented
+
+The Worker registers two repeatable jobs at 60-second intervals:
+
+- `pending-expiration` — scans eligible expired pending bookings,
+  processing up to 500 per sweep.
+- `booking-reminder` — scans upcoming confirmed bookings inside
+  the configured reminder window, processing up to 200 candidates.
+
+### Why This Deviation Was Chosen
+
+1. **Simpler operational model:** No per-booking job creation is
+   required. Booking creation writes to PostgreSQL without requiring
+   a separate scheduling operation.
+2. **Reduced queue complexity:** Repeatable polling avoids creating
+   and maintaining an individual delayed job for every booking.
+3. **Idempotency:** Booking transitions are protected by the shared
+   transition use case. Reminder audit events have a unique
+   constraint to prevent duplicate records.
+4. **Failure semantics:** A missed sweep does not permanently lose
+   eligible database records. A later sweep can process them.
+5. **Latency trade-off:** Processing may occur up to 60 seconds
+   after a booking becomes eligible. This is an accepted V1 trade-off.
+
+### Correctness Under This Model
+
+- **Pending expiration:** The sweep uses the shared booking
+  transition logic, preserving lifecycle rules.
+- **Reminder deduplication:** The unique audit-event constraint
+  on `(bookingId, action)` prevents duplicate reminder records.
+- **Backlog handling:** The 500-booking batch size is verified by
+  an integration test that drains 501 expired bookings across
+  two sweeps.
+- **Error classification:** Expected business-state conflicts are
+  handled; unexpected infrastructure errors propagate for retries.
+
+### What Would Change Under Per-Booking Delayed Jobs
+
+If scheduling changes to per-booking delayed jobs:
+
+- Booking creation would enqueue a job with a delay calculated
+  from `pendingExpiresAt` or the reminder time.
+- The Worker would process individual scheduled jobs instead
+  of scanning eligible records.
+- Repeatable polling jobs could be removed.
+- Enqueue failure would require recovery because the booking
+  could exist in PostgreSQL without its scheduled job.
+
+The current polling model avoids that particular failure mode.
+
+---
 ## 3. Deviation 5 — Redis Availability Cache TTL: 60s vs 90s
 
 ### Problem

@@ -418,6 +418,23 @@ describe('Availability Rule — POST', () => {
     });
     expect(res.statusCode).toBe(201);
   });
+
+  it('rejects impossible effectiveFrom date on creation (400)', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: rulesUrl(businessA.id, locationA.id, resourceA.id),
+      headers: authHeader(adminA),
+      payload: {
+        weekday: 3,
+        type: 'OPEN',
+        startTime: '09:00',
+        endTime: '17:00',
+        effectiveFrom: '2027-02-31',
+      },
+    });
+
+    expect(res.statusCode).toBe(400);
+  });
 });
 
 describe('Availability Rule — GET list', () => {
@@ -634,6 +651,33 @@ describe('Availability Rule — PATCH', () => {
       payload: { endTime: '18:00' },
     });
     expect(res.statusCode).toBe(404);
+  });
+
+  it('rejects impossible effectiveTo date on update (400)', async () => {
+    const createRes = await app.inject({
+      method: 'POST',
+      url: rulesUrl(businessA.id, locationA.id, resourceA.id),
+      headers: authHeader(adminA),
+      payload: {
+        weekday: 4,
+        type: 'OPEN',
+        startTime: '09:00',
+        endTime: '17:00',
+      },
+    });
+
+    const ruleId = (createRes.json() as { data: { id: string } }).data.id;
+
+    const res = await app.inject({
+      method: 'PATCH',
+      url: rulesUrl(businessA.id, locationA.id, resourceA.id, ruleId),
+      headers: authHeader(adminA),
+      payload: {
+        effectiveTo: '2027-02-31',
+      },
+    });
+
+    expect(res.statusCode).toBe(400);
   });
 });
 

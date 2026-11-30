@@ -8,6 +8,7 @@ import type {
 import type { BusinessRepository } from '../../catalog/repositories/business.repository.js';
 import type { LocationRepository } from '../../catalog/repositories/location.repository.js';
 import type { ResourceRepository } from '../../catalog/repositories/resource.repository.js';
+import { isValidDateOnly } from '../domain/_date.js';
 import { isWeekday } from '../domain/_weekday.js';
 import {
   BusinessNotFoundError,
@@ -38,7 +39,6 @@ export interface UpdateRuleOutput {
 }
 
 const TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export class UpdateRuleUseCase {
   constructor(
@@ -124,7 +124,7 @@ export class UpdateRuleUseCase {
       if (input.effectiveFrom === null) {
         patch.effectiveFrom = null;
       } else {
-        if (!DATE_RE.test(input.effectiveFrom)) {
+        if (!isValidDateOnly(input.effectiveFrom)) {
           throw new InvalidRuleError('effectiveFrom must be YYYY-MM-DD');
         }
         patch.effectiveFrom = new Date(
@@ -137,7 +137,7 @@ export class UpdateRuleUseCase {
       if (input.effectiveTo === null) {
         patch.effectiveTo = null;
       } else {
-        if (!DATE_RE.test(input.effectiveTo)) {
+        if (!isValidDateOnly(input.effectiveTo)) {
           throw new InvalidRuleError('effectiveTo must be YYYY-MM-DD');
         }
         patch.effectiveTo = new Date(`${input.effectiveTo}T00:00:00.000Z`);

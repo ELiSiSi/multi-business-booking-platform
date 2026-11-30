@@ -174,26 +174,7 @@ jobs:
             process.exit(1);
           }
 
-          const acceptedId = 'GHSA-MRHX-C7XC-M3W5';
-
-          const isAcceptedZodHigh = (advisory) => {
-            const id = String(
-              advisory.github_advisory_id ?? ''
-            ).toUpperCase();
-
-            const url = String(advisory.url ?? '').toUpperCase();
-
-            return (
-              advisory.module_name.toLowerCase() === 'zod' &&
-              advisory.severity.toLowerCase() === 'high' &&
-              (id === acceptedId || url.includes(acceptedId))
-            );
-          };
-
-          const accepted = advisories.filter(isAcceptedZodHigh);
-          const unexpected = advisories.filter(
-            (advisory) => !isAcceptedZodHigh(advisory)
-          );
+          const unexpected = advisories;
 
           const severityLevels = [
             'info',
@@ -245,11 +226,7 @@ jobs:
 
           console.log('Security audit summary:', counts);
 
-          console.log(
-            accepted.length > 0
-              ? 'Only the documented Zod High advisory remains.'
-              : 'No vulnerabilities found.'
-          );
+          console.log('Security audit clean — no advisories found.');
           NODE
 
       - name: Upload CI evidence

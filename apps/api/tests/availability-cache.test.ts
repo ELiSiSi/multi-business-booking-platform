@@ -1661,3 +1661,110 @@ describe('B03 — Cache TTL and recovery', () => {
     }
   });
 });
+
+describe('Availability cache invalidation after catalog changes', () => {
+  const cacheKey = () =>
+    `slots:${business.id}:${resource.id}:${service.id}:${MONDAY}`;
+
+  it('invalidates business availability after updating slot settings', async () => {
+    const original = await prisma.business.findUniqueOrThrow({
+      where: { id: business.id },
+      select: { slotGranularityMinutes: true },
+    });
+
+    await warmAvailabilityForFaultTests();
+
+    try {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/businesses/${business.id}`,
+        headers: authHeader(admin),
+        payload: { slotGranularityMinutes: 30 },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(await redis.exists(cacheKey())).toBe(0);
+    } finally {
+      await prisma.business.update({
+        where: { id: business.id },
+        data: original,
+      });
+      await clearResourceCache();
+    }
+  });
+
+  it('invalidates business availability after updating location timezone', async () => {
+    const original = await prisma.location.findUniqueOrThrow({
+      where: { id: location.id },
+      select: { timezone: true },
+    });
+
+    await warmAvailabilityForFaultTests();
+
+    try {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/businesses/${business.id}/locations/${location.id}`,
+        headers: authHeader(admin),
+        payload: { timezone: 'Africa/Cairo' },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(await redis.exists(cacheKey())).toBe(0);
+    } finally {
+      await prisma.location.update({
+        where: { id: location.id },
+        data: original,
+      });
+      await clearResourceCache();
+    }
+  });
+
+  it('invalidates resource cache after unassigning and reassigning it', async () => {
+    const url =
+      `/businesses/${business.id}/locations/${location.id}` +
+      `/services/${service.id}/resources/${resource.id}`;
+
+    await warmAvailabilityForFaultTests();
+
+    try {
+      const unassigned = await app.inject({
+        method: 'DELETE',
+        url,
+        headers: authHeader(admin),
+      });
+
+      expect(unassigned.statusCode).toBe(204);
+      expect(await redis.exists(cacheKey())).toBe(0);
+
+      await redis.set(cacheKey(), 'stale-cache', 'EX', 90);
+
+      const assigned = await app.inject({
+        method: 'POST',
+        url,
+        headers: authHeader(admin),
+      });
+
+      expect(assigned.statusCode).toBe(201);
+      expect(await redis.exists(cacheKey())).toBe(0);
+    } finally {
+      const existing = await prisma.serviceResource.findFirst({
+        where: {
+          serviceId: service.id,
+          resourceId: resource.id,
+        },
+      });
+
+      if (!existing) {
+        await prisma.serviceResource.create({
+          data: {
+            serviceId: service.id,
+            resourceId: resource.id,
+          },
+        });
+      }
+
+      await clearResourceCache();
+    }
+  });
+});

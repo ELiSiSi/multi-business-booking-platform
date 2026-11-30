@@ -12,7 +12,7 @@ This index links the technical handover documents and identifies the evidence ea
 |---|---|---|
 | H01 | [Delivery Overview](delivery-overview.md) | Product scope, capabilities, technology, local setup, quality evidence, security considerations, and handover checklist. |
 | H02 | [Architecture Overview](architecture.md) | Logical component diagram, runtime responsibilities, shared packages, request/data flows, persistence boundaries, and Docker Compose topology. |
-| H03 | [Known Limitations](known-limitations.md) | Scope boundaries, accepted dependency risk, operational trade-offs, explicit non-claims, and follow-up checklist. |
+| H03 | [Known Limitations](known-limitations.md) | Scope boundaries, operational trade-offs, explicit non-claims, and follow-up checklist. |
 | H04 | [Defense Preparation](defense-prep.md) | Technical Q&A with concise English answers, Arabic explanations, and repository evidence paths. |
 
 ## Supporting Evidence
@@ -21,7 +21,7 @@ This index links the technical handover documents and identifies the evidence ea
 |---|---|
 | [Acceptance Evidence A1–A8](acceptance/A1-A8.md) | Acceptance criteria, test evidence, CI baseline, and explicitly documented Worker crash/restart test limitation. |
 | [Testing Guide](testing.md) | Local test prerequisites, execution guidance, and Worker coordination note. |
-| [SCA Report](sca-report.md) | Dependency audit findings and accepted Zod advisory. |
+| [SCA Report](sca-report.md) | Dependency audit findings and remediation evidence. |
 | [README](../README.md) | Repository quick start, scripts, endpoint overview, and development notes. |
 | [Phase Decision Records](.) | Recorded technical decisions made during project phases. |
 

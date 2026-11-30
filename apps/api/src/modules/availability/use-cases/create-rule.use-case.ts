@@ -5,6 +5,7 @@ import type { AvailabilityRuleRepository } from '../repositories/availability-ru
 import type { BusinessRepository } from '../../catalog/repositories/business.repository.js';
 import type { LocationRepository } from '../../catalog/repositories/location.repository.js';
 import type { ResourceRepository } from '../../catalog/repositories/resource.repository.js';
+import { isValidDateOnly } from '../domain/_date.js';
 import { isWeekday } from '../domain/_weekday.js';
 import {
   BusinessNotFoundError,
@@ -31,7 +32,6 @@ export interface CreateRuleOutput {
 }
 
 const TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export class CreateRuleUseCase {
   constructor(
@@ -90,14 +90,14 @@ export class CreateRuleUseCase {
     let effectiveTo: Date | null = null;
 
     if (input.effectiveFrom !== undefined && input.effectiveFrom !== null) {
-      if (!DATE_RE.test(input.effectiveFrom)) {
+      if (!isValidDateOnly(input.effectiveFrom)) {
         throw new InvalidRuleError('effectiveFrom must be YYYY-MM-DD');
       }
       effectiveFrom = new Date(`${input.effectiveFrom}T00:00:00.000Z`);
     }
 
     if (input.effectiveTo !== undefined && input.effectiveTo !== null) {
-      if (!DATE_RE.test(input.effectiveTo)) {
+      if (!isValidDateOnly(input.effectiveTo)) {
         throw new InvalidRuleError('effectiveTo must be YYYY-MM-DD');
       }
       effectiveTo = new Date(`${input.effectiveTo}T00:00:00.000Z`);

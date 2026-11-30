@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 
+import type { AvailabilityCache } from '../../availability/repositories/availability-cache.js';
 import type {
   CreateLocationUseCase,
   GetLocationUseCase,
@@ -12,6 +13,7 @@ export interface LocationRoutesDeps {
   updateLocation: UpdateLocationUseCase;
   getLocation: GetLocationUseCase;
   listLocations: ListLocationsUseCase;
+  availabilityCache: AvailabilityCache;
 }
 
 const businessParamsSchema = {
@@ -193,6 +195,10 @@ export function buildLocationRoutes(
           ...(body.address !== undefined && { address: body.address }),
           ...(body.isActive !== undefined && { isActive: body.isActive }),
         });
+
+        if (body.timezone !== undefined || body.isActive !== undefined) {
+          await deps.availabilityCache.invalidateForBusiness(params.businessId);
+        }
 
         reply.code(200).send({ data: result.location });
       },

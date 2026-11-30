@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 
+import type { AvailabilityCache } from '../../availability/repositories/availability-cache.js';
 import type {
   AssignResourceUseCase,
   ListServiceResourcesUseCase,
@@ -10,6 +11,7 @@ export interface ServiceResourceRoutesDeps {
   assignResource: AssignResourceUseCase;
   unassignResource: UnassignResourceUseCase;
   listServiceResources: ListServiceResourcesUseCase;
+  availabilityCache: AvailabilityCache;
 }
 
 const serviceParamsSchema = {
@@ -72,6 +74,8 @@ export function buildServiceResourceRoutes(
           resourceId: params.resourceId,
         });
 
+        await deps.availabilityCache.invalidateForResource(params.resourceId);
+
         reply.code(201).send({ data: result.assignment });
       },
     );
@@ -93,6 +97,8 @@ export function buildServiceResourceRoutes(
           serviceId: params.serviceId,
           resourceId: params.resourceId,
         });
+
+        await deps.availabilityCache.invalidateForResource(params.resourceId);
 
         reply.code(204).send();
       },

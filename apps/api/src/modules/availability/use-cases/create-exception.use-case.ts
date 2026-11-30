@@ -5,6 +5,7 @@ import type { AvailabilityExceptionRepository } from '../repositories/availabili
 import type { BusinessRepository } from '../../catalog/repositories/business.repository.js';
 import type { LocationRepository } from '../../catalog/repositories/location.repository.js';
 import type { ResourceRepository } from '../../catalog/repositories/resource.repository.js';
+import { isValidDateOnly } from '../domain/_date.js';
 import {
   BusinessNotFoundError,
   LocationNotFoundError,
@@ -31,7 +32,6 @@ export interface CreateExceptionOutput {
 }
 
 const TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export class CreateExceptionUseCase {
   constructor(
@@ -70,7 +70,7 @@ export class CreateExceptionUseCase {
       throw new ResourceNotFoundError(input.resourceId);
     }
 
-    if (!DATE_RE.test(input.date)) {
+    if (!isValidDateOnly(input.date)) {
       throw new InvalidExceptionError('date must be YYYY-MM-DD');
     }
 

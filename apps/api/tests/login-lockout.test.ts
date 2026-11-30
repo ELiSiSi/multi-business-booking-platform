@@ -679,7 +679,7 @@ describe('API — Account Login Lockout', () => {
   // 14. Skip database and Argon2 while locked
   // -------------------------------------------------------
 
-  it('does not query the database or run Argon2 when the account is locked', async () => {
+  it('does not query the database but performs dummy Argon2 verification when the account is locked', async () => {
     const users = {
       findByEmail: vi.fn(),
     } as unknown as UserRepository;
@@ -709,7 +709,11 @@ describe('API — Account Login Lockout', () => {
     ).rejects.toBeInstanceOf(InvalidCredentialsError);
 
     expect(users.findByEmail).not.toHaveBeenCalled();
-    expect(hasher.verify).not.toHaveBeenCalled();
+    expect(hasher.verify).toHaveBeenCalledTimes(1);
+    expect(hasher.verify).toHaveBeenCalledWith(
+      'Valid-password-123',
+      'dummy-hash',
+    );
 
     expect(attempts.recordFailure).not.toHaveBeenCalled();
     expect(attempts.reset).not.toHaveBeenCalled();

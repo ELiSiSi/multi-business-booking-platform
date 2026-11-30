@@ -1,4 +1,4 @@
-﻿import swagger from '@fastify/swagger';
+import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import fp from 'fastify-plugin';
 
@@ -8,6 +8,11 @@ const env = loadEnv();
 
 export default fp(
   async (app) => {
+    if (env.NODE_ENV === 'production') {
+      app.log.info('Swagger documentation is disabled in production.');
+      return;
+    }
+
     await app.register(swagger, {
       openapi: {
         info: {

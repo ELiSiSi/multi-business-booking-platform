@@ -1,3 +1,8 @@
+> **Historical snapshot — 2026-11-19.**
+> The test counts below describe the repository at that date
+> (26 files and 653+ tests). They are not the current delivery
+> totals. Current local verification is 760/760 tests across
+> 32 files as of 2026-11-30; see the root README and SCA report.
 # Full Test Suite Overview & Verification Results
 
 **Date:** 2026-11-19  

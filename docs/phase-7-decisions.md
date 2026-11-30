@@ -143,7 +143,7 @@ JWT claims can become stale after account suspension, deletion, or role changes.
 - `apps/api/src/modules/integration/active-user.test.ts`: 19 passing tests.
 - `apps/api/src/modules/integration/refresh-rotation.test.ts`: 5 passing tests.
 - `apps/api/tests/rate-limit.test.ts`: 6 passing tests.
-- Full Vitest suite: 31 test files and 740 passing tests.
+- Full Vitest suite: 32 test files and 760 passing tests.
 - API TypeScript typecheck: passed.
 
 **Status:** Implemented & Verified.

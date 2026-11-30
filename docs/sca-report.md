@@ -1,81 +1,58 @@
-$report = @'
 # SCA Report — B06 Dependency Remediation
 
-**Date:** 2026-11-26
+**Date:** 2026-11-30
 **Scope:** Workspace dependency security audit
 
-## 1. Audit Summary
+## 1. Summary
 
-| Severity | Before | After |
+| Severity | Previous snapshot | Current audit |
 |---|---:|---:|
 | Critical | 6 | 0 |
-| High | 6 | 1 |
+| High | 6 | 0 |
 | Moderate | 23 | 0 |
 | Low | 6 | 0 |
-| Total | 41 | 1 |
+| Total | 41 | 0 |
 
-The audit identified 41 findings before remediation.
-After dependency upgrades and overrides, one High finding remains.
+The previous audit recorded 41 findings. The current
+`pnpm audit` reports no known vulnerabilities.
 
-## 2. Dependency Updates
+The previous counts are retained as historical audit evidence.
+The original snapshots are available in `docs/sca-before.json`
+and `docs/sca-before.txt`.
 
-| Package | Before | After |
-|---|---|---|
-| fastify | 5.12.5 | 5.12.8 |
-| @fastify/jwt | 9.1.0 | 10.2.9 |
-| fast-jwt (transitive) | 5.0.6 | 6.3.7 |
-| @fastify/swagger-ui | 5.2.6 | 6.1.2 |
-| @fastify/static | 9.3.0 | 10.1.12 |
-| fast-uri | 3.1.8 / 4.2.1 | 3.1.9 / 4.2.4 |
-| vite | 5.4.21 | 6.4.6 |
-| vitest | 2.1.9 | 4.1.12 |
-| @vitest/coverage-v8 | 2.1.9 | 4.1.12 |
+## 2. Zod Remediation
 
-The fast-uri patched versions are enforced using root pnpm overrides
-and recorded in pnpm-lock.yaml.
+| Package | Before | After | Advisory |
+|---|---|---|---|
+| zod | 3.25.76 | 4.6.7 | GHSA-MRHX-C7XC-M3W5 |
 
-## 3. Accepted Residual Risk
+The previously accepted High-severity Zod advisory has been
+addressed by upgrading to `zod@4.6.7`.
 
-### zod@3.25.76 — GHSA-mrhx-c7xc-m3w5
+## 3. Verification
 
-- Severity: High
-- Installed version: 3.25.76
-- Patched version: >=4.6.6
-- Dependency path: packages/config -> zod
-- Current usage: Environment schema validation in
-  packages/config/src/env.schema.ts.
-- Current assessment: The schema is used during application startup
-  to validate deployment-controlled environment variables.
-- Decision: Defer the Zod major upgrade pending compatibility review.
-- This finding remains open and must be reassessed before production release.
+- `pnpm audit` — No known vulnerabilities found.
+- `pnpm -r typecheck` — Passed across all 8 workspace packages.
+- `pnpm build` — Passed.
+- `pnpm test:quiet` — 760/760 tests passed across 32 files.
+- Login lockout timing, cursor validation, reminder handling,
+  calendar-date validation, and availability cache invalidation
+  have regression-test coverage.
 
-## 4. Verification
+The CI audit policy is being updated to reject every reported
+advisory. Its next GitHub Actions run will verify the updated gate.
 
-- API typecheck: Passed
-- API build: Passed
-- Full test suite: 742/742 passed
-- Test files: 32/32 passed
-- Frozen lockfile installation: Passed
-- Final pnpm audit: 1 High finding, 0 Critical,
-  0 Moderate, 0 Low
+## 4. Audit Artifacts
 
-## 5. Audit Artifacts
+- `docs/sca-before.json`
+- `docs/sca-before.txt`
+- `docs/sca-after.json`
+- `docs/sca-after.txt`
+- `docs/sca-report.md`
 
-- docs/sca-before.json
-- docs/sca-before.txt
-- docs/sca-after.json
-- docs/sca-after.txt
-- docs/sca-report.md
+## 5. Conclusion
 
-## 6. Conclusion
-
-All previously identified Critical, Moderate, and Low findings
-were resolved. One High finding in Zod remains documented as
-an accepted residual risk pending a separate compatibility review.
-'@
-
-[System.IO.File]::WriteAllText(
-    (Join-Path (Get-Location) 'docs\sca-report.md'),
-    $report,
-    [System.Text.UTF8Encoding]::new($false)
-)
+The local dependency audit is clean as of 2026-11-30.
+The previously accepted Zod advisory is resolved.
+Future dependency advisories must be investigated and resolved
+before the corresponding CI workflow can pass.

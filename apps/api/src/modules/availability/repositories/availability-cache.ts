@@ -113,6 +113,13 @@ export class AvailabilityCache {
     );
   }
 
+  async invalidateForBusiness(businessId: string): Promise<void> {
+    await this.invalidateByPattern(
+      `slots:${businessId}:*`,
+      { businessId },
+    );
+  }
+
   async invalidateForService(serviceId: string): Promise<void> {
     await this.invalidateByPattern(
       `slots:*:*:${serviceId}:*`,

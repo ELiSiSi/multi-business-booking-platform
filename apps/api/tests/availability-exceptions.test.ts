@@ -364,6 +364,20 @@ describe('Availability Exception — POST', () => {
     });
     expect(res.statusCode).toBe(400);
   });
+
+  it('rejects impossible calendar date (400)', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: exceptionsUrl(businessA.id, locationA.id, resourceA.id),
+      headers: authHeader(adminA),
+      payload: {
+        date: '2027-02-31',
+        type: 'CLOSED',
+      },
+    });
+
+    expect(res.statusCode).toBe(400);
+  });
 });
 
 describe('Availability Exception — GET list', () => {

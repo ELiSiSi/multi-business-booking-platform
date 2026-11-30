@@ -306,3 +306,39 @@ it('is idempotent when two reminder runs execute concurrently', async () => {
 
   expect(events).toHaveLength(1);
 });
+
+it('does not let already-reminded bookings occupy the candidate limit', async () => {
+  const previouslyRemindedIds: string[] = [];
+
+  for (let index = 0; index < 200; index += 1) {
+    const bookingId = await createConfirmedBooking({
+      startAtOffsetMs: 15 * 60_000 + index * 1_000,
+    });
+
+    previouslyRemindedIds.push(bookingId);
+  }
+
+  await prisma.auditEvent.createMany({
+    data: previouslyRemindedIds.map((bookingId) => ({
+      bookingId,
+      actorId: adminId,
+      action: 'booking.reminder_sent',
+    })),
+  });
+
+  const unremindedId = await createConfirmedBooking({
+    startAtOffsetMs: 15 * 60_000 + 201_000,
+  });
+
+  const result = await runBookingReminder();
+
+  const eventCount = await prisma.auditEvent.count({
+    where: {
+      bookingId: unremindedId,
+      action: 'booking.reminder_sent',
+    },
+  });
+
+  expect(eventCount).toBe(1);
+  expect(result.reminded).toBeGreaterThanOrEqual(1);
+});

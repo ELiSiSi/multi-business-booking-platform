@@ -1194,3 +1194,60 @@ describe('Booking — Transitions (Confirm / Cancel / Complete / No-Show)', () =
     });
   });
 });
+
+it('rejects cursor with an invalid date (400)', async () => {
+  const cursor = Buffer.from(
+    JSON.stringify({
+      createdAt: 'not-a-date',
+      id: customer.id,
+    }),
+    'utf8',
+  ).toString('base64url');
+
+  const res = await app.inject({
+    method: 'GET',
+    url: `/bookings/mine?cursor=${encodeURIComponent(cursor)}`,
+    headers: authHeader(customer),
+  });
+
+  expect(res.statusCode).toBe(400);
+  expect(res.json().error.code).toBe('INVALID_CURSOR');
+});
+
+it('rejects cursor with an invalid UUID (400)', async () => {
+  const cursor = Buffer.from(
+    JSON.stringify({
+      createdAt: new Date().toISOString(),
+      id: 'not-a-uuid',
+    }),
+    'utf8',
+  ).toString('base64url');
+
+  const res = await app.inject({
+    method: 'GET',
+    url: `/bookings/mine?cursor=${encodeURIComponent(cursor)}`,
+    headers: authHeader(customer),
+  });
+
+  expect(res.statusCode).toBe(400);
+  expect(res.json().error.code).toBe('INVALID_CURSOR');
+});
+
+it('rejects malformed cursor (400)', async () => {
+  const cursor = Buffer.from(
+    JSON.stringify({
+      createdAt: '2027-02-31T10:00:00.000Z',
+      id: customer.id,
+    }),
+    'utf8',
+  ).toString('base64url');
+
+  const res = await app.inject({
+    method: 'GET',
+    url: `/businesses/${businessId}/bookings?cursor=${encodeURIComponent(cursor)}`,
+    headers: authHeader(admin),
+  });
+
+  expect(res.statusCode).toBe(400);
+  expect(res.json().error.code).toBe('INVALID_CURSOR');
+});

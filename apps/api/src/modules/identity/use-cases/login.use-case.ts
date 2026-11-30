@@ -1,4 +1,4 @@
-﻿
+
 import { type User } from '@reservio/database';
 
 import type { PasswordHasher } from './_support.js';
@@ -101,6 +101,7 @@ export class LoginUseCase {
     }
 
     if (lockSeconds > 0) {
+      await this.hasher.verify(input.password, this.dummyHash);
       throw new InvalidCredentialsError();
     }
 

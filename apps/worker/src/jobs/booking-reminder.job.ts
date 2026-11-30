@@ -10,16 +10,21 @@ function isReminderUniqueViolation(error: unknown): boolean {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) {
     return false;
   }
+
   if (error.code !== 'P2002') {
     return false;
   }
+
   const target = error.meta?.target;
+
   if (Array.isArray(target)) {
     return target.includes('bookingId') && target.includes('action');
   }
+
   if (typeof target === 'string') {
     return target === 'AuditEvent_booking_reminder_unique';
   }
+
   return false;
 }
 
@@ -43,16 +48,26 @@ export async function runBookingReminder(
   const candidates = await prisma.booking.findMany({
     where: {
       status: 'confirmed',
-      startAt: { gte: now, lte: fetchWindowEnd },
+      startAt: {
+        gte: now,
+        lte: fetchWindowEnd,
+      },
       business: {
         status: 'ACTIVE',
+      },
+      auditEvents: {
+        none: {
+          action: 'booking.reminder_sent',
+        },
       },
     },
     orderBy: [{ startAt: 'asc' }],
     take: 200,
     include: {
       business: {
-        select: { reminderLeadTimeMinutes: true },
+        select: {
+          reminderLeadTimeMinutes: true,
+        },
       },
     },
   });
@@ -60,22 +75,14 @@ export async function runBookingReminder(
   let reminded = 0;
 
   for (const booking of candidates) {
-    const leadTimeMs = booking.business.reminderLeadTimeMinutes * 60_000;
-    const reminderAt = new Date(booking.startAt.getTime() - leadTimeMs);
+    const leadTimeMs =
+      booking.business.reminderLeadTimeMinutes * 60_000;
+
+    const reminderAt = new Date(
+      booking.startAt.getTime() - leadTimeMs,
+    );
 
     if (now.getTime() < reminderAt.getTime()) {
-      continue;
-    }
-
-    const existing = await prisma.auditEvent.findFirst({
-      where: {
-        bookingId: booking.id,
-        action: 'booking.reminder_sent',
-      },
-      select: { id: true },
-    });
-
-    if (existing) {
       continue;
     }
 
@@ -98,11 +105,15 @@ export async function runBookingReminder(
       if (isReminderUniqueViolation(error)) {
         continue;
       }
+
       throw error;
     }
   }
 
-  return { scanned: candidates.length, reminded };
+  return {
+    scanned: candidates.length,
+    reminded,
+  };
 }
 
 export const bookingReminderJob = runBookingReminder;
