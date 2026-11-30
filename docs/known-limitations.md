@@ -30,7 +30,9 @@ The previously accepted Zod advisory
 
 The dependency audit must be repeated during future dependency
 updates. A clean current audit is not a guarantee against future
-advisories.## 4. Operational Behaviors and Trade-offs
+advisories.
+
+## 4. Operational Behaviors and Trade-offs
 
 ### 4.1 Redis and rate limiting
 
@@ -74,6 +76,7 @@ The current handover does **not** claim that:
 - Reminder emails, SMS, or push notifications are sent.
 - A forced Worker process crash followed by recovery after a real PostgreSQL/Redis outage has been independently tested.
 - CI success proves production deployment, backups, restore, TLS, monitoring, or alerting are configured.
+
 ## 7. Review Checklist for the Next Delivery Stage
 
 - [ ] Decide whether frontend delivery is in scope and define its separate acceptance criteria.

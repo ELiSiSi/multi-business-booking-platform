@@ -266,7 +266,9 @@ any newly reported advisory.
 ترقية Zod إلى 4.6.7 عالجت الثغرة القديمة، والـ CI سيرفض
 أي Advisory جديد يظهر في فحص الاعتماديات.
 
-**Evidence:** `docs/sca-report.md`, `.github/workflows/ci.yml`.## Q21. Is the project production-ready?
+**Evidence:** `docs/sca-report.md`, `.github/workflows/ci.yml`.
+
+## Q21. Is the project production-ready?
 
 **Suggested answer (English):**
 

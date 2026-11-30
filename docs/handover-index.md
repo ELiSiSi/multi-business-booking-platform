@@ -27,7 +27,7 @@ This index links the technical handover documents and identifies the evidence ea
 
 ## Recorded CI Evidence
 
-The handover currently records the successful GitHub Actions baseline with **750 tests passing across 32 test files**. The repository's acceptance record identifies the tested code commit and corresponding CI run. A subsequent documentation-only CI run also reported the same 750/750 and 32/32 result.
+The latest fully verified code run is [GitHub Actions run #37](https://github.com/ELiSiSi/multi-business-booking-platform/actions/runs/46445707005), ID 46445707005, for code commit a2a388c: **760 tests passed across 32 test files**. The workflow, including the strict dependency audit gate, completed successfully. Later documentation-only commits should be checked against their own GitHub Actions runs.
 
 CI success verifies the configured workflow for the tested commit. It does not, by itself, establish production deployment, backup/restore readiness, external notification delivery, or real Worker crash/restart recovery after a dependency outage.
 

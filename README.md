@@ -653,7 +653,7 @@ Start with the [Handover Index](docs/handover-index.md), which maps the delivery
 
 ## Test Coverage
 
-Latest full Vitest run: **750 tests passed across 32 test files**.
+Latest full Vitest run: **760 tests passed across 32 test files** (GitHub Actions run #37, code commit `a2a388c`).
 
 The table below is generated from the successful Vitest JSON report and lists passing test cases per file. PowerShell E2E smoke assertions are separate and are not included in the Vitest total.
 
@@ -697,7 +697,9 @@ The table below is generated from the successful Vitest JSON report and lists pa
 `pnpm audit` reports **zero known vulnerabilities** as of 2026-11-30.
 The previously accepted Zod advisory was resolved by upgrading
 to `zod@4.6.7`. CI enforces an audit gate that rejects any
-reported advisory.## Phase Roadmap
+reported advisory.
+
+## Phase Roadmap
 
 | Phase | Module | Status |
 | ----- | ------ | ------ |
