@@ -89,6 +89,7 @@ function Invoke-ApiFull {
         Method          = $Method
         Headers         = $requestHeaders
         UseBasicParsing = $true
+        TimeoutSec      = 30
         ErrorAction     = "Stop"
     }
 
@@ -594,22 +595,95 @@ try {
     Assert-Status "Malformed booking UUID rejected (400)" $res.StatusCode 400
 
     # C4. Request body exceeding the configured limit.
-    $bigPayload = @{
-        businessId = $bizId
-        locationId = $locId
-        resourceId = $resId
-        serviceId  = $svcId
-        startAt    = "2030-06-05T10:00:00.000Z"
-        extra      = ("x" * (2 * 1024 * 1024))
+    # On Windows PowerShell 5.1 + Docker, Invoke-WebRequest can deadlock writing a 2 MB body
+    # after Fastify immediately rejects with 413 and closes the socket. Stream non-blockingly
+    # over HTTP/1.1 so we capture the early 413 response cleanly without TCP buffer stall.
+    $oversizeStatus = 0
+    $baseUriObj = [System.Uri]"$($Global:Smoke.BaseUrl)/bookings"
+    if ($baseUriObj.Scheme -eq "http") {
+        $metaPrefix = (@{
+            businessId = $bizId
+            locationId = $locId
+            resourceId = $resId
+            serviceId  = $svcId
+            startAt    = "2030-06-05T10:00:00.000Z"
+        } | ConvertTo-Json -Compress)
+        $prefix = $metaPrefix.Substring(0, $metaPrefix.Length - 1) + ',"extra":"'
+        $suffix = '"}'
+        $padLen = 2 * 1024 * 1024
+        $totalLen = [Text.Encoding]::UTF8.GetByteCount($prefix) + $padLen + [Text.Encoding]::UTF8.GetByteCount($suffix)
+
+        $headerLines = New-Object System.Collections.Generic.List[string]
+        $headerLines.Add("POST $($baseUriObj.PathAndQuery) HTTP/1.1")
+        $headerLines.Add("Host: $($baseUriObj.Authority)")
+        foreach ($hk in $auth.Keys) {
+            $headerLines.Add("${hk}: $($auth[$hk])")
+        }
+        $headerLines.Add("Content-Type: application/json")
+        $headerLines.Add("Content-Length: $totalLen")
+        $headerLines.Add("Connection: close")
+        $rawHead = ($headerLines -join "`r`n") + "`r`n`r`n" + $prefix
+        $headBytes = [Text.Encoding]::UTF8.GetBytes($rawHead)
+
+        $addresses = @([System.Net.Dns]::GetHostAddresses($baseUriObj.DnsSafeHost))
+        foreach ($addr in $addresses) {
+            $tcp = $null
+            try {
+                $tcp = New-Object System.Net.Sockets.TcpClient($addr.AddressFamily)
+                $tcp.ReceiveTimeout = 5000
+                $tcp.SendTimeout = 5000
+                $tcp.Connect($addr, $baseUriObj.Port)
+
+                $ns = $tcp.GetStream()
+                $ns.Write($headBytes, 0, $headBytes.Length)
+                $ns.Flush()
+
+                $buf = [byte[]]::new(8192)
+                $readTask = $ns.ReadAsync($buf, 0, $buf.Length)
+                if (-not $readTask.Wait(200)) {
+                    $chunk = [byte[]]::new(32768)
+                    for ($ci = 0; $ci -lt $chunk.Length; $ci++) { $chunk[$ci] = [byte][char]'x' }
+                    $remaining = $padLen
+                    while ($remaining -gt 0 -and -not $readTask.IsCompleted) {
+                        $n = [Math]::Min($chunk.Length, $remaining)
+                        try { $ns.Write($chunk, 0, $n) } catch { break }
+                        $remaining -= $n
+                        $null = $readTask.Wait(10)
+                    }
+                    if (-not $readTask.IsCompleted) {
+                        $sufBytes = [Text.Encoding]::ASCII.GetBytes($suffix)
+                        try { $ns.Write($sufBytes, 0, $sufBytes.Length) } catch {}
+                    }
+                }
+
+                if ($readTask.Wait(5000) -and $readTask.Result -gt 0) {
+                    $firstChunk = [Text.Encoding]::ASCII.GetString($buf, 0, $readTask.Result)
+                    $firstLine = ($firstChunk -split "`r?`n")[0]
+                    if ($firstLine -match 'HTTP/\S+\s+(\d{3})') {
+                        $oversizeStatus = [int]$matches[1]
+                        break
+                    }
+                }
+            } catch {
+                # Try next resolved IP address if connection fails/closes early.
+            } finally {
+                if ($tcp) { $tcp.Close() }
+            }
+        }
+    } else {
+        $bigPayload = @{
+            businessId = $bizId
+            locationId = $locId
+            resourceId = $resId
+            serviceId  = $svcId
+            startAt    = "2030-06-05T10:00:00.000Z"
+            extra      = ("x" * (2 * 1024 * 1024))
+        }
+        $res = Invoke-ApiFull -Method POST -Path "/bookings" -Headers $auth -Body $bigPayload
+        $oversizeStatus = $res.StatusCode
     }
 
-    $res = Invoke-ApiFull `
-        -Method POST `
-        -Path "/bookings" `
-        -Headers $auth `
-        -Body $bigPayload
-
-    Assert-Status "Oversized request body rejected (413)" $res.StatusCode 413
+    Assert-Status "Oversized request body rejected (413)" $oversizeStatus 413
 
     # =============================================================
     # D. Existing booking after resource deactivation
