@@ -53,3 +53,6 @@ test-output.txt
 *التعديلات*.html
 !README.md
 /audit.json
+
+# Local reference files (not part of delivery)
+/plan.html
