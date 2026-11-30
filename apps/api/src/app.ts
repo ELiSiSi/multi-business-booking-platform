@@ -62,7 +62,7 @@ export async function buildApp(
     keyGenerator: (request) => request.actor?.userId ?? request.ip,
     nameSpace:
       options.rateLimitNamespace ?? 'reservio:api:rate-limit:',
-    skipOnError: true,
+    skipOnError: false,
     allowList: () =>
       process.env.VITEST === 'true' &&
       options.enableRateLimitInTests !== true,

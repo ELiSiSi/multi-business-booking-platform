@@ -36,7 +36,14 @@ advisories.
 
 ### 4.1 Redis and rate limiting
 
-The application configures the rate-limit plugin with `skipOnError: true`. This favors API availability if the Redis-backed rate-limit store errors, but it means the rate-limit check may not be enforced during that failure. This behavior should be reviewed against the deployment threat model and edge-rate-limiting controls.
+Rate limiting uses per-route `skipOnError` configuration:
+
+- **Fail-closed (`skipOnError: false`)**: Configured authentication routes and booking read/transition routes. Redis store failures return `503 RATE_LIMIT_STORE_UNAVAILABLE`.
+- **Fail-open (`skipOnError: true`)**: Public availability GET and `POST /bookings`. These routes continue during Redis outages to preserve PostgreSQL availability fallback and booking creation behavior.
+
+PostgreSQL remains the source of truth for booking integrity.
+
+**Production recommendation:** Add reverse-proxy rate limiting (Nginx `limit_req`, Cloudflare, or AWS WAF) as an independent security layer.
 
 ### 4.2 Availability cache
 

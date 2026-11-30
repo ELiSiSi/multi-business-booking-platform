@@ -353,6 +353,46 @@ describe('API — Rate Limiting', () => {
     expect(blocked.json().error.code).toBe('RATE_LIMIT_EXCEEDED');
   });
 
+  it(
+    'fails closed when Redis is disconnected and recovers after reconnection',
+    async () => {
+      const { redis } = await import('@reservio/redis');
+
+      expect(redis.status).toBe('ready');
+
+      const disconnected = new Promise<void>((resolve) => {
+        redis.once('end', resolve);
+      });
+
+      try {
+        redis.disconnect();
+
+        await disconnected;
+
+        expect(redis.status).toBe('end');
+
+        const unavailable = await loginRequest();
+
+        expect(unavailable.statusCode).toBe(503);
+        expect(unavailable.json().error.code).toBe(
+          'RATE_LIMIT_STORE_UNAVAILABLE',
+        );
+      } finally {
+        if (redis.status === 'end') {
+          await redis.connect();
+        }
+
+        await redis.ping();
+      }
+
+      const recovered = await loginRequest();
+
+      expect(recovered.statusCode).toBe(401);
+      expect(recovered.json().error.code).toBe('INVALID_CREDENTIALS');
+    },
+    30_000,
+  );
+
   // ---------------------------------------------------------
   // PUBLIC AVAILABILITY: IP-BASED LIMITING
   // ---------------------------------------------------------

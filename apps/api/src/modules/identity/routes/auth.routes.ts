@@ -102,7 +102,7 @@ export function registerAuthRoutes(
         rateLimit: {
           max: 5,
           timeWindow: 10 * 60 * 1000,
-          skipOnError: true,
+          skipOnError: false,
         },
       },
     },
@@ -141,7 +141,7 @@ export function registerAuthRoutes(
         rateLimit: {
           max: 10,
           timeWindow: 60 * 1000,
-          skipOnError: true,
+          skipOnError: false,
         },
       },
     },
@@ -176,7 +176,7 @@ export function registerAuthRoutes(
         rateLimit: {
           max: 30,
           timeWindow: 10 * 60 * 1000,
-          skipOnError: true,
+          skipOnError: false,
         },
       },
     },

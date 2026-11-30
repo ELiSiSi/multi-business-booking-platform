@@ -175,7 +175,7 @@ export function buildBookingRoutes(
           rateLimit: {
             max: 60,
             timeWindow: 60 * 1000,
-            skipOnError: true,
+            skipOnError: false,
           },
         },
       },
@@ -208,7 +208,7 @@ export function buildBookingRoutes(
           rateLimit: {
             max: 60,
             timeWindow: 60 * 1000,
-            skipOnError: true,
+            skipOnError: false,
           },
         },
       },
@@ -240,7 +240,7 @@ export function buildBookingRoutes(
           rateLimit: {
             max: 30,
             timeWindow: 60 * 1000,
-            skipOnError: true,
+            skipOnError: false,
           },
         },
       },
@@ -267,7 +267,7 @@ export function buildBookingRoutes(
           rateLimit: {
             max: 20,
             timeWindow: 60 * 1000,
-            skipOnError: true,
+            skipOnError: false,
           },
         },
       },
@@ -301,7 +301,7 @@ export function buildBookingRoutes(
           rateLimit: {
             max: 20,
             timeWindow: 60 * 1000,
-            skipOnError: true,
+            skipOnError: false,
           },
         },
       },
@@ -336,7 +336,7 @@ export function buildBookingRoutes(
           rateLimit: {
             max: 20,
             timeWindow: 60 * 1000,
-            skipOnError: true,
+            skipOnError: false,
           },
         },
       },
@@ -367,7 +367,7 @@ export function buildBookingRoutes(
           rateLimit: {
             max: 20,
             timeWindow: 60 * 1000,
-            skipOnError: true,
+            skipOnError: false,
           },
         },
       },

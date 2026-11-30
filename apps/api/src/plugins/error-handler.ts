@@ -1,6 +1,8 @@
 import fp from 'fastify-plugin';
 import { isAppError } from '@reservio/shared';
 
+import { isRedisUnavailableError } from './rate-limit-errors.js';
+
 export default fp(
   async (app) => {
     app.setErrorHandler((error, request, reply) => {
@@ -34,6 +36,30 @@ export default fp(
         code?: string;
         retryAfter?: number;
       };
+
+      const hasRateLimitConfig =
+        request.routeOptions.config.rateLimit !== undefined &&
+        request.routeOptions.config.rateLimit !== false;
+
+      if (hasRateLimitConfig && isRedisUnavailableError(error)) {
+        request.log.error(
+          {
+            code: 'RATE_LIMIT_STORE_UNAVAILABLE',
+            httpStatus: 503,
+            route: request.routeOptions.url,
+            err: error,
+          },
+          'Rate limit Redis store unavailable',
+        );
+
+        return reply.code(503).send({
+          error: {
+            code: 'RATE_LIMIT_STORE_UNAVAILABLE',
+            message:
+              'Request rate limiting is temporarily unavailable. Please retry shortly.',
+          },
+        });
+      }
 
       if (
         fastifyError.statusCode === 429 &&
