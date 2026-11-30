@@ -1,6 +1,8 @@
+
 import type { Business } from '@reservio/database';
 
 import type { BusinessRepository } from '../repositories/business.repository.js';
+import { isUniqueViolation } from './_prisma-errors.js';
 import { isValidIanaTimezone } from './_timezone.js';
 import {
   BusinessNameAlreadyTakenError,
@@ -34,12 +36,15 @@ export class CreateBusinessUseCase {
     }
 
     let timezone: string | undefined;
+
     if (input.timezone !== undefined) {
       const trimmed = input.timezone.trim();
+
       if (trimmed.length > 0) {
         if (!isValidIanaTimezone(trimmed)) {
           throw new InvalidTimezoneError(trimmed);
         }
+
         timezone = trimmed;
       }
     }
@@ -53,27 +58,35 @@ export class CreateBusinessUseCase {
       throw new BusinessNameAlreadyTakenError(name);
     }
 
-    const business = await this.businessRepository.create({
-      ownerId: input.actorId,
-      name,
-      ...(timezone !== undefined && { timezone }),
-      ...(input.slotGranularityMinutes !== undefined && {
-        slotGranularityMinutes: input.slotGranularityMinutes,
-      }),
-      ...(input.defaultBufferMinutes !== undefined && {
-        defaultBufferMinutes: input.defaultBufferMinutes,
-      }),
-      ...(input.pendingTimeoutMinutes !== undefined && {
-        pendingTimeoutMinutes: input.pendingTimeoutMinutes,
-      }),
-      ...(input.cancellationWindowMinutes !== undefined && {
-        cancellationWindowMinutes: input.cancellationWindowMinutes,
-      }),
-      ...(input.reminderLeadTimeMinutes !== undefined && {
-        reminderLeadTimeMinutes: input.reminderLeadTimeMinutes,
-      }),
-    });
+    try {
+      const business = await this.businessRepository.create({
+        ownerId: input.actorId,
+        name,
+        ...(timezone !== undefined && { timezone }),
+        ...(input.slotGranularityMinutes !== undefined && {
+          slotGranularityMinutes: input.slotGranularityMinutes,
+        }),
+        ...(input.defaultBufferMinutes !== undefined && {
+          defaultBufferMinutes: input.defaultBufferMinutes,
+        }),
+        ...(input.pendingTimeoutMinutes !== undefined && {
+          pendingTimeoutMinutes: input.pendingTimeoutMinutes,
+        }),
+        ...(input.cancellationWindowMinutes !== undefined && {
+          cancellationWindowMinutes: input.cancellationWindowMinutes,
+        }),
+        ...(input.reminderLeadTimeMinutes !== undefined && {
+          reminderLeadTimeMinutes: input.reminderLeadTimeMinutes,
+        }),
+      });
 
-    return { business };
+      return { business };
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new BusinessNameAlreadyTakenError(name);
+      }
+
+      throw error;
+    }
   }
 }

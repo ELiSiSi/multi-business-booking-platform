@@ -1,9 +1,11 @@
+
 import type { Business } from '@reservio/database';
 
 import type {
   BusinessRepository,
   UpdateBusinessInput,
 } from '../repositories/business.repository.js';
+import { isUniqueViolation } from './_prisma-errors.js';
 import { isValidIanaTimezone } from './_timezone.js';
 import {
   BusinessNameAlreadyTakenError,
@@ -56,18 +58,22 @@ export class UpdateBusinessUseCase {
         name,
         input.actorId,
       );
+
       if (taken && existing.name !== name) {
         throw new BusinessNameAlreadyTakenError(name);
       }
+
       patch.name = name;
     }
 
     if (input.timezone !== undefined) {
       const trimmed = input.timezone.trim();
+
       if (trimmed.length > 0) {
         if (!isValidIanaTimezone(trimmed)) {
           throw new InvalidTimezoneError(trimmed);
         }
+
         patch.timezone = trimmed;
       }
     }
@@ -75,24 +81,36 @@ export class UpdateBusinessUseCase {
     if (input.slotGranularityMinutes !== undefined) {
       patch.slotGranularityMinutes = input.slotGranularityMinutes;
     }
+
     if (input.defaultBufferMinutes !== undefined) {
       patch.defaultBufferMinutes = input.defaultBufferMinutes;
     }
+
     if (input.pendingTimeoutMinutes !== undefined) {
       patch.pendingTimeoutMinutes = input.pendingTimeoutMinutes;
     }
+
     if (input.cancellationWindowMinutes !== undefined) {
       patch.cancellationWindowMinutes = input.cancellationWindowMinutes;
     }
+
     if (input.reminderLeadTimeMinutes !== undefined) {
       patch.reminderLeadTimeMinutes = input.reminderLeadTimeMinutes;
     }
 
-    const business = await this.businessRepository.update(
-      input.businessId,
-      patch,
-    );
+    try {
+      const business = await this.businessRepository.update(
+        input.businessId,
+        patch,
+      );
 
-    return { business };
+      return { business };
+    } catch (error) {
+      if (patch.name !== undefined && isUniqueViolation(error)) {
+        throw new BusinessNameAlreadyTakenError(patch.name);
+      }
+
+      throw error;
+    }
   }
 }

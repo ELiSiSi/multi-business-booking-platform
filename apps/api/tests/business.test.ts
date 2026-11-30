@@ -1,3 +1,4 @@
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 
@@ -56,7 +57,8 @@ async function registerAndLogin(
   expect(loginRes.statusCode).toBe(200);
 
   const loginBody = loginRes.json() as {
-    accessToken: string; user: { id: string };
+    accessToken: string;
+    user: { id: string };
   };
 
   return {
@@ -158,6 +160,40 @@ describe('POST /businesses', () => {
     });
 
     expect(res.statusCode).toBe(201);
+  });
+
+  it('allows only one concurrent create with the same name for one owner', async () => {
+    const raceName = `Concurrent Business ${Date.now()}`;
+
+    const [first, second] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/businesses',
+        headers: authHeader(adminA),
+        payload: { name: raceName },
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/businesses',
+        headers: authHeader(adminA),
+        payload: { name: raceName },
+      }),
+    ]);
+
+    const statuses = [first.statusCode, second.statusCode].sort(
+      (a, b) => a - b,
+    );
+
+    expect(statuses).toEqual([201, 409]);
+
+    const count = await prisma.business.count({
+      where: {
+        ownerId: adminA.id,
+        name: raceName,
+      },
+    });
+
+    expect(count).toBe(1);
   });
 
   it('rejects an empty name (400)', async () => {
@@ -292,6 +328,68 @@ describe('PATCH /businesses/:id', () => {
 
     const body = res.json() as { data: { name: string } };
     expect(body.data.name).toBe('Gamma Studio Updated');
+  });
+
+  it('allows only one concurrent update to claim the same name', async () => {
+    const stamp = Date.now();
+
+    const [firstCreate, secondCreate] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/businesses',
+        headers: authHeader(adminA),
+        payload: { name: `Update Race First ${stamp}` },
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/businesses',
+        headers: authHeader(adminA),
+        payload: { name: `Update Race Second ${stamp}` },
+      }),
+    ]);
+
+    expect(firstCreate.statusCode).toBe(201);
+    expect(secondCreate.statusCode).toBe(201);
+
+    const firstBusiness = firstCreate.json() as {
+      data: { id: string };
+    };
+
+    const secondBusiness = secondCreate.json() as {
+      data: { id: string };
+    };
+
+    const targetName = `Shared Update Name ${stamp}`;
+
+    const [firstUpdate, secondUpdate] = await Promise.all([
+      app.inject({
+        method: 'PATCH',
+        url: `/businesses/${firstBusiness.data.id}`,
+        headers: authHeader(adminA),
+        payload: { name: targetName },
+      }),
+      app.inject({
+        method: 'PATCH',
+        url: `/businesses/${secondBusiness.data.id}`,
+        headers: authHeader(adminA),
+        payload: { name: targetName },
+      }),
+    ]);
+
+    const statuses = [firstUpdate.statusCode, secondUpdate.statusCode].sort(
+      (a, b) => a - b,
+    );
+
+    expect(statuses).toEqual([200, 409]);
+
+    const count = await prisma.business.count({
+      where: {
+        ownerId: adminA.id,
+        name: targetName,
+      },
+    });
+
+    expect(count).toBe(1);
   });
 
   it('rejects cross-owner update (404, not 403)', async () => {
