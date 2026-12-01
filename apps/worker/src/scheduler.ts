@@ -4,6 +4,7 @@ import { bookingQueue, JOB_NAMES } from '@reservio/queue';
 
 const PENDING_EXPIRATION_INTERVAL_MS = 60_000;
 const BOOKING_REMINDER_INTERVAL_MS = 60_000;
+const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 export interface SchedulerLogger {
   info: (obj: object, msg?: string) => void;
@@ -41,6 +42,36 @@ export async function startScheduler(
       {
         jobName: JOB_NAMES.BOOKING_REMINDER,
         everyMs: BOOKING_REMINDER_INTERVAL_MS,
+      },
+      'Registered repeatable job',
+    );
+
+    await registerRepeatable(
+      queue,
+      JOB_NAMES.IDEMPOTENCY_CLEANUP,
+      'repeat:idempotency-cleanup',
+      CLEANUP_INTERVAL_MS,
+    );
+
+    logger.info(
+      {
+        jobName: JOB_NAMES.IDEMPOTENCY_CLEANUP,
+        everyMs: CLEANUP_INTERVAL_MS,
+      },
+      'Registered repeatable job',
+    );
+
+    await registerRepeatable(
+      queue,
+      JOB_NAMES.REFRESH_TOKEN_CLEANUP,
+      'repeat:refresh-token-cleanup',
+      CLEANUP_INTERVAL_MS,
+    );
+
+    logger.info(
+      {
+        jobName: JOB_NAMES.REFRESH_TOKEN_CLEANUP,
+        everyMs: CLEANUP_INTERVAL_MS,
       },
       'Registered repeatable job',
     );

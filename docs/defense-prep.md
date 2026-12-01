@@ -296,11 +296,15 @@ The current delivery scope is the backend platform: API, Worker, shared packages
 
 **Suggested answer (English):**
 
-My next priorities would be to add a real Worker process crash/restart integration test, re-run the dependency audit after dependency changes, implement a real notification transport if required, and complete the production deployment controls for the chosen environment.
+My next priorities would be to add a real Worker process crash/restart integration test, implement a real notification transport if required, and complete the production deployment controls for the chosen environment.
+
+Periodic idempotency and refresh-token retention cleanup is now implemented and covered by integration tests. Dependency auditing remains enforced in CI and should be repeated after future dependency changes.
 
 **الشرح بالعربي:**
 
-أولويات التطوير الجاية واضحة: اختبار استعادة Worker حقيقي، إعادة فحص الاعتماديات بعد تحديثها، توصيل Provider للإشعارات، وتجهيز متطلبات النشر الفعلي.
+أولويات المرحلة القادمة هي اختبار استعادة Worker بعد توقف حقيقي، وتوصيل مزود إشعارات فعلي عند الحاجة، واستكمال ضوابط النشر الإنتاجي.
+
+تم بالفعل تنفيذ التنظيف الدوري لسجلات Idempotency وعائلات Refresh Token واختباره. كما أن تدقيق الاعتماديات مستمر ضمن CI ويعاد بعد تحديث الحزم.
 
 **Evidence:** `docs/known-limitations.md` — Review Checklist for the Next Delivery Stage.
 

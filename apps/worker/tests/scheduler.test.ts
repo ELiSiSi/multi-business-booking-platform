@@ -21,6 +21,8 @@ const TEST_QUEUE_NAME = 'booking-jobs-scheduler-test';
 const scheduledJobNames = new Set<string>([
   JOB_NAMES.PENDING_EXPIRATION,
   JOB_NAMES.BOOKING_REMINDER,
+  JOB_NAMES.IDEMPOTENCY_CLEANUP,
+  JOB_NAMES.REFRESH_TOKEN_CLEANUP,
 ]);
 
 const logger = {
@@ -94,7 +96,7 @@ describe('startScheduler', () => {
       );
     }
 
-    expect(logger.info).toHaveBeenCalledTimes(4);
+    expect(logger.info).toHaveBeenCalledTimes(8);
     expect(logger.error).not.toHaveBeenCalled();
   });
 });

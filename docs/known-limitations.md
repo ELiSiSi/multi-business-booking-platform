@@ -2,7 +2,7 @@
 
 **Project:** Reservio — Multi-Business Booking Platform
 **Document type:** Technical handover / limitations register
-**Last reviewed:** 2026-11-30
+**Last reviewed:** 2026-12-01
 
 ---
 
@@ -51,7 +51,23 @@ Availability cache entries use a 90-second TTL and are invalidated after relevan
 
 ### 4.3 Scheduled Worker processing
 
-The scheduler registers repeatable expiration and reminder jobs with a 60-second interval. Queue retry behavior is configured for three attempts with exponential backoff starting at 5 seconds. These mechanisms are covered by tests, but do not substitute for a full process termination/restart test under real infrastructure failure.
+The scheduler registers four repeatable jobs:
+
+- `pending-expiration`: every 60 seconds.
+- `booking-reminder`: every 60 seconds.
+- `idempotency-cleanup`: every 6 hours.
+- `refresh-token-cleanup`: every 6 hours.
+
+Queue retry behavior is configured for three attempts with exponential backoff starting at 5 seconds.
+
+The cleanup jobs use bounded processing to avoid unbounded database operations:
+
+- Idempotency records older than the 7-day retention period are deleted in batches of up to 500 records, with a maximum of five batches per run.
+- Refresh token families are deleted as a unit, with a maximum of 100 candidate families per run. A family is eligible only when all its tokens have expired beyond the 30-day grace period and no token was revoked within that period.
+
+Refresh token cleanup locks and rechecks the entire family inside a database transaction before deletion. Active or recently revoked families are retained.
+
+These jobs provide periodic database retention cleanup. They do not substitute for a full Worker process termination/restart test under real infrastructure failure.
 
 ### 4.4 Reminder delivery semantics
 
@@ -70,6 +86,7 @@ The following evidence is available in the repository:
 | Worker backlog and infrastructure-error classification | `apps/worker/tests/jobs.test.ts`. |
 | BullMQ retry/backoff | `packages/queue/tests/booking-queue.test.ts`. |
 | Scheduler idempotency | `apps/worker/tests/scheduler.test.ts`. |
+| Retention cleanup | `apps/worker/tests/retention-cleanup.test.ts` — expired idempotency records, refresh-token family retention, and safe repeated cleanup. |
 | Reminder logic/idempotency | `apps/worker/tests/booking-reminder.test.ts`. |
 | Acceptance mapping | `docs/acceptance/A1-A8.md`. |
 | Test execution guidance | `docs/testing.md`. |

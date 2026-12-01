@@ -1,2 +1,5 @@
 export const IDEMPOTENCY_RETENTION_MS =
   7 * 24 * 60 * 60 * 1000;
+
+export const REFRESH_TOKEN_RETENTION_GRACE_MS =
+  30 * 24 * 60 * 60 * 1000;

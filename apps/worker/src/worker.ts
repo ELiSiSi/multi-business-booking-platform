@@ -7,7 +7,9 @@ import { connection, JOB_NAMES } from '@reservio/queue';
 import { redis } from '@reservio/redis';
 
 import { bookingReminderJob } from './jobs/booking-reminder.job.js';
+import { idempotencyCleanupJob } from './jobs/idempotency-cleanup.job.js';
 import { pendingBookingExpirationJob } from './jobs/pending-booking-expiration.job.js';
+import { refreshTokenCleanupJob } from './jobs/refresh-token-cleanup.job.js';
 import { startScheduler } from './scheduler.js';
 
 const env = loadEnv();
@@ -59,6 +61,28 @@ async function main(): Promise<void> {
         case JOB_NAMES.BOOKING_REMINDER:
           await bookingReminderJob(job);
           break;
+
+        case JOB_NAMES.IDEMPOTENCY_CLEANUP: {
+          const result = await idempotencyCleanupJob();
+
+          logger.info(
+            { jobId: job.id, ...result },
+            'Idempotency cleanup completed',
+          );
+
+          break;
+        }
+
+        case JOB_NAMES.REFRESH_TOKEN_CLEANUP: {
+          const result = await refreshTokenCleanupJob();
+
+          logger.info(
+            { jobId: job.id, ...result },
+            'Refresh token cleanup completed',
+          );
+
+          break;
+        }
 
         default:
           logger.error(
