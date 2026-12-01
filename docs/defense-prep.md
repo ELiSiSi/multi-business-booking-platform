@@ -2,7 +2,7 @@
 
 **Project:** Reservio — Multi-Business Booking Platform
 **Audience:** Technical reviewer / project defense
-**Last reviewed:** 2026-11-30
+**Last reviewed:** 2026-12-01
 
 ---
 
@@ -180,11 +180,11 @@ The Identity module uses a dedicated attempt-store port and Redis-backed storage
 
 **Suggested answer (English):**
 
-The Worker consumes the BullMQ queue and processes pending-booking expiration and booking-reminder jobs. It uses the shared booking transition logic for expiration and records an audit event for eligible reminders.
+The Worker consumes the BullMQ queue and processes four repeatable jobs: `pending-expiration` and `booking-reminder` every 60 seconds, and `idempotency-cleanup` and `refresh-token-cleanup` every 6 hours. It uses the shared booking transition logic for expiration, records an audit event for eligible reminders, and performs bounded retention cleanup for expired idempotency keys (7-day retention) and expired refresh token families (30-day grace period).
 
 **الشرح بالعربي:**
 
-الـ Worker مسؤول عن المهام الخلفية: إلغاء الحجوزات المعلقة بعد انتهاء صلاحيتها، وتسجيل حدث تذكير للحجوزات القريبة.
+الـ Worker مسؤول عن أربع مهام خلفية مجدولة: مهمة `pending-expiration` لإلغاء الحجوزات المعلقة ومهمة `booking-reminder` لتسجيل تذكيرات الحجوزات كل 60 ثانية، بالإضافة إلى مهمتي `idempotency-cleanup` و`refresh-token-cleanup` للتنظيف الدوري كل 6 ساعات.
 
 **Evidence:** `apps/worker/src/worker.ts`, `apps/worker/src/scheduler.ts`, `apps/worker/src/jobs/`.
 
@@ -242,31 +242,27 @@ No. The current reminder job records an idempotent `booking.reminder_sent` audit
 
 **Suggested answer (English):**
 
-The reported successful workflow completed dependency installation with a frozen lockfile, Prisma Client generation, build, database migrations, type checking, Vitest, dependency audit, and evidence artifact upload. The reported test summary was 760 tests passing across 32 test files. GitHub Actions run #37 (ID `46445707005`) tested commit `a2a388c`. This proves the configured CI checks passed for that commit; it does not prove production deployment readiness.
+The reported successful workflow completed dependency installation with a frozen lockfile, Prisma Client generation, build, database migrations, type checking, Vitest, strict dependency audit, and evidence artifact upload. The reported test summary was 768 tests passing across 33 test files. GitHub Actions run #48 (ID `46745199052`) tested commit `f3fc3a5` with status Success. This proves the configured CI checks passed for that commit; it does not prove production deployment readiness.
 
 **الشرح بالعربي:**
 
-الـ CI الأخضر معناه إن خطوات الـ Pipeline والاختبارات المحددة نجحت. مش معناه إن المشروع اتنشر Production أو إن كل متطلبات التشغيل الفعلي اتجهزت.
+الـ CI الأخضر معناه إن خطوات الـ Pipeline والاختبارات المحددة (`768` اختبار في `33` ملف، التشغيل رقم `#48` للـ commit `f3fc3a5`) نجحت. مش معناه إن المشروع اتنشر Production أو إن كل متطلبات التشغيل الفعلي اتجهزت.
 
-**Evidence:** `.github/workflows/ci.yml`, `docs/acceptance/A1-A8.md`, GitHub Actions CI run #37 (`46445707005`).
+**Evidence:** `.github/workflows/ci.yml`, `docs/acceptance/A1-A8.md`, GitHub Actions CI run #48 (`46745199052`).
 
 ## Q20. What is the remaining dependency security risk?
 
 **Suggested answer (English):**
 
 No known vulnerabilities remain in the current dependency audit.
-As of the Zod upgrade to `4.6.7`, `pnpm audit` reports zero
-advisories. The previously accepted High-severity Zod advisory
-(`GHSA-MRHX-C7XC-M3W5`) is resolved. The CI audit gate rejects
-any newly reported advisory.
+Zod has been upgraded to `4.6.7` (resolving the previously accepted High-severity advisory `GHSA-MRHX-C7XC-M3W5`), and `cross-spawn` has been updated to `7.1.2`. The latest `pnpm audit` reports zero advisories, and CI enforces a strict audit gate that rejects any newly reported advisory.
 
 **الشرح بالعربي:**
 
 مفيش ثغرات معروفة في نتيجة الـ audit الحالية.
-ترقية Zod إلى 4.6.7 عالجت الثغرة القديمة، والـ CI سيرفض
-أي Advisory جديد يظهر في فحص الاعتماديات.
+أصبح إصدار Zod هو `4.6.7` وإصدار `cross-spawn` هو `7.1.2`، وأحدث فحص `pnpm audit` أعطى صفر ثغرات، كما يفرض الـ CI بوابة تدقيق صارمة (Strict Audit Gate) ترفض أي Advisory جديد يظهر في الاعتماديات.
 
-**Evidence:** `docs/sca-report.md`, `.github/workflows/ci.yml`.
+**Evidence:** `docs/sca-report.md`, `pnpm-workspace.yaml`, `.github/workflows/ci.yml`.
 
 ## Q21. Is the project production-ready?
 
@@ -324,7 +320,7 @@ Periodic idempotency and refresh-token retention cleanup is now implemented and 
 | Worker retry | 3 attempts, exponential backoff, 5-second base delay. |
 | Backlog | 501 records: 500 on first sweep, 1 on second. |
 | Reminder | Audit-only; no external delivery. |
-| Test evidence | GitHub Actions run #37: 760/760 tests across 32 files; build, typecheck and strict dependency audit passed. |
+| Test evidence | GitHub Actions run #48: 768/768 tests across 33 files; build, typecheck and strict dependency audit passed. |
 | Known limits | No frontend, no independent real crash/restart test, no production deployment proof. |
 
 ## Defense Advice
