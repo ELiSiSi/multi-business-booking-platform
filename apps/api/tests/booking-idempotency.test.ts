@@ -758,3 +758,75 @@ describe('B03 — Idempotency when Redis invalidation fails', () => {
     ).toBe(1);
   });
 });
+
+describe('Booking idempotency — expiration', () => {
+  it('treats an expired idempotency key as a new request', async () => {
+    const KEY = `idem-expired-${Date.now()}`;
+
+    const FIRST_START = '2030-10-05T10:00:00.000Z';
+    const SECOND_START = '2030-10-05T11:00:00.000Z';
+
+    const first = await bookWithKey(
+      customer,
+      FIRST_START,
+      KEY,
+    );
+
+    expect(first.statusCode).toBe(201);
+
+    const firstBookingId = bookingIdFrom(first);
+
+    const record = await prisma.idempotencyKey.findUniqueOrThrow({
+      where: {
+        actorId_key: {
+          actorId: customer.id,
+          key: KEY,
+        },
+      },
+    });
+
+    await prisma.idempotencyKey.update({
+      where: { id: record.id },
+      data: {
+        createdAt: new Date(
+          Date.now() - 8 * 24 * 60 * 60 * 1000,
+        ),
+      },
+    });
+
+    const second = await bookWithKey(
+      customer,
+      SECOND_START,
+      KEY,
+    );
+
+    expect(second.statusCode).toBe(201);
+
+    const secondBookingId = bookingIdFrom(second);
+
+    expect(secondBookingId).not.toBe(firstBookingId);
+
+    expect(await countBookingsAt(FIRST_START)).toBe(1);
+    expect(await countBookingsAt(SECOND_START)).toBe(1);
+
+    expect(
+      await countIdempotencyRecords(customer.id, KEY),
+    ).toBe(1);
+
+    const refreshedRecord =
+      await prisma.idempotencyKey.findUniqueOrThrow({
+        where: {
+          actorId_key: {
+            actorId: customer.id,
+            key: KEY,
+          },
+        },
+      });
+
+    expect(
+      refreshedRecord.createdAt.getTime(),
+    ).toBeGreaterThan(
+      Date.now() - 60_000,
+    );
+  });
+});

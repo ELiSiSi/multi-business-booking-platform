@@ -72,6 +72,15 @@ export class IdempotencyRepository {
     });
   }
 
+  async deleteByIdTx(
+    tx: Prisma.TransactionClient,
+    id: string,
+  ): Promise<void> {
+    await tx.idempotencyKey.deleteMany({
+      where: { id },
+    });
+  }
+
   async runExclusive<T>(
     actorId: string,
     key: string,

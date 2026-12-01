@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import type { Prisma } from '@reservio/database';
+import { IDEMPOTENCY_RETENTION_MS } from '@reservio/shared';
 
 import type { IdempotencyRepository } from '../repositories/idempotency.repository.js';
 import type { CreateBookingUseCase } from './create-booking.use-case.js';
@@ -47,14 +48,22 @@ export class IdempotencyService {
         );
 
         if (existing) {
-          if (existing.requestHash !== requestHash) {
-            throw new IdempotencyConflictError();
+          const expiresAt =
+            existing.createdAt.getTime() + IDEMPOTENCY_RETENTION_MS;
+
+          if (expiresAt > Date.now()) {
+            if (existing.requestHash !== requestHash) {
+              throw new IdempotencyConflictError();
+            }
+
+            return {
+              statusCode: existing.statusCode,
+              body: existing.responseBody,
+              replayed: true,
+            };
           }
-          return {
-            statusCode: existing.statusCode,
-            body: existing.responseBody,
-            replayed: true,
-          };
+
+          await this.idempotencyRepository.deleteByIdTx(tx, existing.id);
         }
 
         const result = await input.handler(tx);
