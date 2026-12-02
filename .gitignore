@@ -56,3 +56,5 @@ test-output.txt
 
 # Local reference files (not part of delivery)
 /plan.html
+!.env.production.example
+/secrets/

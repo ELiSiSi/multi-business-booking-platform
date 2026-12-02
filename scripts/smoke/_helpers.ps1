@@ -308,7 +308,12 @@ function Clear-RedisRateLimitKeys {
     $prevEap = $ErrorActionPreference
     try {
         $ErrorActionPreference = "Continue"
-        $keysRaw = & docker compose exec -T redis redis-cli --scan --pattern $Pattern 2>$null
+$redisComposeArgs = @("compose", "exec", "-T")
+        if (-not [string]::IsNullOrWhiteSpace($env:RESERVIO_SMOKE_REDIS_PASSWORD)) {
+            $redisComposeArgs += @("-e", "REDISCLI_AUTH=$env:RESERVIO_SMOKE_REDIS_PASSWORD")
+        }
+        $redisScanArgs = $redisComposeArgs + @("redis", "redis-cli", "--scan", "--pattern", $Pattern)
+        $keysRaw = & docker @redisScanArgs 2>$null
         if ($LASTEXITCODE -ne 0) {
             return -1
         }
@@ -325,7 +330,8 @@ function Clear-RedisRateLimitKeys {
         for ($i = 0; $i -lt $keyList.Count; $i += 200) {
             $endIdx = [Math]::Min($i + 199, $keyList.Count - 1)
             $batch = @($keyList[$i..$endIdx])
-            $null = & docker compose exec -T redis redis-cli DEL @batch 2>$null
+$redisDelArgs = $redisComposeArgs + @("redis", "redis-cli", "DEL") + $batch
+            $null = & docker @redisDelArgs 2>$null
         }
 
         return $keyList.Count

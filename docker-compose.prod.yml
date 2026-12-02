@@ -1,0 +1,211 @@
+name: reservio-production
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:?Set POSTGRES_ADMIN_USER in .env.production}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.production}
+      APP_DB_USER: ${APP_DB_USER:?Set APP_DB_USER in .env.production}
+      APP_DB_PASSWORD_FILE: /run/secrets/app_db_password
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+    secrets:
+      - postgres_admin_password
+      - app_db_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --aclfile
+      - /run/secrets/redis_acl
+    secrets:
+      - redis_acl
+      - redis_password
+    volumes:
+      - redis_data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  api:
+    image: reservio-api:production
+    build:
+      context: .
+      dockerfile: infrastructure/docker/api.production.Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      API_PORT: 3000
+      API_HOST: 0.0.0.0
+      POSTGRES_USER: ${APP_DB_USER:?Set APP_DB_USER in .env.production}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.production}
+      DATABASE_PASSWORD_FILE: /run/secrets/app_db_password
+      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      ACCESS_TOKEN_PRIVATE_KEY_FILE: /run/secrets/access_token_private_key
+      ACCESS_TOKEN_PUBLIC_KEY_FILE: /run/secrets/access_token_public_key
+    secrets:
+      - app_db_password
+      - redis_password
+      - access_token_private_key
+      - access_token_public_key
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${API_PUBLISH_PORT:-3302}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - backend
+      - edge
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  worker:
+    image: reservio-worker:production
+    build:
+      context: .
+      dockerfile: infrastructure/docker/worker.production.Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      POSTGRES_USER: ${APP_DB_USER:?Set APP_DB_USER in .env.production}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.production}
+      DATABASE_PASSWORD_FILE: /run/secrets/app_db_password
+      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      ACCESS_TOKEN_PRIVATE_KEY_FILE: /run/secrets/access_token_private_key
+      ACCESS_TOKEN_PUBLIC_KEY_FILE: /run/secrets/access_token_public_key
+    secrets:
+      - app_db_password
+      - redis_password
+      - access_token_private_key
+      - access_token_public_key
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - backend
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  migrate:
+    image: reservio-migrate:production
+    build:
+      context: .
+      dockerfile: infrastructure/docker/migration.production.Dockerfile
+    profiles:
+      - migrate
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      HOME: /tmp
+      POSTGRES_USER: ${APP_DB_USER:?Set APP_DB_USER in .env.production}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.production}
+      DATABASE_PASSWORD_FILE: /run/secrets/app_db_password
+    secrets:
+      - app_db_password
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  backend:
+    internal: true
+  edge:
+    driver: bridge
+
+secrets:
+  postgres_admin_password:
+    file: ./secrets/postgres_admin_password.txt
+  app_db_password:
+    file: ./secrets/app_db_password.txt
+  redis_password:
+    file: ./secrets/redis_password.txt
+  redis_acl:
+    file: ./secrets/redis_acl
+  access_token_private_key:
+    file: ./secrets/access_token_private_key.pem
+  access_token_public_key:
+    file: ./secrets/access_token_public_key.pem
