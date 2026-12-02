@@ -9,10 +9,13 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.production}
       APP_DB_USER: ${APP_DB_USER:?Set APP_DB_USER in .env.production}
       APP_DB_PASSWORD_FILE: /run/secrets/app_db_password
+      MIGRATOR_DB_USER: ${MIGRATOR_DB_USER:?Set MIGRATOR_DB_USER in .env.production}
+      MIGRATOR_DB_PASSWORD_FILE: /run/secrets/migrator_db_password
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
     secrets:
       - postgres_admin_password
       - app_db_password
+      - migrator_db_password
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infrastructure/docker/postgres-init:/docker-entrypoint-initdb.d:ro
@@ -126,13 +129,11 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.production}
       DATABASE_PASSWORD_FILE: /run/secrets/app_db_password
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
-      ACCESS_TOKEN_PRIVATE_KEY_FILE: /run/secrets/access_token_private_key
-      ACCESS_TOKEN_PUBLIC_KEY_FILE: /run/secrets/access_token_public_key
+
     secrets:
       - app_db_password
       - redis_password
-      - access_token_private_key
-      - access_token_public_key
+
     depends_on:
       postgres:
         condition: service_healthy
@@ -167,11 +168,11 @@ services:
     environment:
       NODE_ENV: production
       HOME: /tmp
-      POSTGRES_USER: ${APP_DB_USER:?Set APP_DB_USER in .env.production}
+      POSTGRES_USER: ${MIGRATOR_DB_USER:?Set MIGRATOR_DB_USER in .env.production}
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.production}
-      DATABASE_PASSWORD_FILE: /run/secrets/app_db_password
+      DATABASE_PASSWORD_FILE: /run/secrets/migrator_db_password
     secrets:
-      - app_db_password
+      - migrator_db_password
     depends_on:
       postgres:
         condition: service_healthy
@@ -201,6 +202,8 @@ secrets:
     file: ./secrets/postgres_admin_password.txt
   app_db_password:
     file: ./secrets/app_db_password.txt
+  migrator_db_password:
+    file: ./secrets/migrator_db_password.txt
   redis_password:
     file: ./secrets/redis_password.txt
   redis_acl:

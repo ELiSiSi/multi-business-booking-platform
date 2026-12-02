@@ -2,7 +2,7 @@
 import fp from 'fastify-plugin';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
-import { loadEnv } from '@reservio/config';
+import { loadApiEnv } from '@reservio/config';
 import { prisma } from '@reservio/database';
 
 import {
@@ -29,7 +29,7 @@ declare module 'fastify' {
   }
 }
 
-const env = loadEnv();
+const env = loadApiEnv();
 
 export default fp(
   async (app) => {

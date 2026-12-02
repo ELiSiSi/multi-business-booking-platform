@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it } from 'vitest';
-import { envSchema } from '../src/env.schema.js';
+import { apiEnvSchema, envSchema } from '../src/env.schema.js';
 
 describe('envSchema', () => {
   const validEnv = {
@@ -22,6 +22,27 @@ describe('envSchema', () => {
     expect(result.data.JWT_ISSUER).toBe('reservio');
     expect(result.data.JWT_AUDIENCE).toBe('reservio-api');
     expect(result.data.WORKER_CONCURRENCY).toBe(5);
+  });
+
+  it('allows shared worker configuration without JWT key material', () => {
+    const {
+      ACCESS_TOKEN_PRIVATE_KEY,
+      ACCESS_TOKEN_PUBLIC_KEY,
+      ...workerEnv
+    } = validEnv;
+
+    const result = envSchema.safeParse(workerEnv);
+    expect(result.success).toBe(true);
+  });
+
+  it('requires JWT keys in the API environment', () => {
+    const {
+      ACCESS_TOKEN_PRIVATE_KEY,
+      ACCESS_TOKEN_PUBLIC_KEY,
+      ...incompleteApiEnv
+    } = validEnv;
+
+    expect(apiEnvSchema.safeParse(incompleteApiEnv).success).toBe(false);
   });
 
   it('parses comma-separated CORS origins and trims whitespace', () => {
@@ -110,7 +131,7 @@ describe('envSchema', () => {
   });
 
   it('rejects an empty ACCESS_TOKEN_PRIVATE_KEY', () => {
-    const result = envSchema.safeParse({
+    const result = apiEnvSchema.safeParse({
       ...validEnv,
       ACCESS_TOKEN_PRIVATE_KEY: '',
     });

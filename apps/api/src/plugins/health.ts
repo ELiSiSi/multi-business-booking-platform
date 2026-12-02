@@ -60,6 +60,13 @@ export default fp(
     app.get(
       '/ready',
       {
+        config: {
+          rateLimit: {
+            max: 30,
+            timeWindow: 60 * 1000,
+            skipOnError: true,
+          },
+        },
         schema: {
           tags: ['health'],
           summary: 'Readiness probe',

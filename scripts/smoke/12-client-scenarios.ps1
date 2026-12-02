@@ -819,7 +819,11 @@ try {
     # =============================================================
 
     # This origin is part of the development defaults in cors.ts.
-    $trustedOrigin = "http://localhost:5173"
+    $trustedOrigin = if (-not [string]::IsNullOrWhiteSpace($env:RESERVIO_SMOKE_TRUSTED_ORIGIN)) {
+    $env:RESERVIO_SMOKE_TRUSTED_ORIGIN.Trim()
+} else {
+    "http://localhost:5173"
+}
 
     $trustedCorsResp = Invoke-ApiFull `
         -Method OPTIONS `

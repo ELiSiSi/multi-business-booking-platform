@@ -65,12 +65,18 @@ export const envSchema = z.object({
       },
     ),
 
-  ACCESS_TOKEN_PRIVATE_KEY: z.string().min(1),
-  ACCESS_TOKEN_PUBLIC_KEY: z.string().min(1),
+  ACCESS_TOKEN_PRIVATE_KEY: z.string().min(1).optional(),
+  ACCESS_TOKEN_PUBLIC_KEY: z.string().min(1).optional(),
   JWT_ISSUER: z.string().default('reservio'),
   JWT_AUDIENCE: z.string().default('reservio-api'),
 
   WORKER_CONCURRENCY: z.coerce.number().int().positive().default(5),
 });
 
+export const apiEnvSchema = envSchema.extend({
+  ACCESS_TOKEN_PRIVATE_KEY: z.string().min(1),
+  ACCESS_TOKEN_PUBLIC_KEY: z.string().min(1),
+});
+
 export type Env = z.infer<typeof envSchema>;
+export type ApiEnv = z.infer<typeof apiEnvSchema>;

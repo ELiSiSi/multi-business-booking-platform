@@ -20,7 +20,7 @@ A green CI run is evidence that the configured build, typecheck, test, and audit
 | L-02 | Reminder processing is audit-only. | `booking-reminder` records `booking.reminder_sent` audit events; it does not send email, SMS, or push messages. | Users do not receive an external reminder from this implementation. | Add a notification transport/provider integration, delivery status, retries, and provider-failure handling. |
 | L-03 | Worker process crash/restart recovery after a real database or Redis outage is not independently simulated by the current acceptance tests. | Queue retry lifecycle, backlog pagination, scheduler idempotency, and job behavior are tested. The acceptance document explicitly records the crash/restart test limitation. | The current tests do not prove recovery of a forcibly terminated Worker container after an actual dependency outage. | Add an integration test that stops/restarts the Worker around a controlled PostgreSQL/Redis outage and verifies job recovery and final database state. |
 | L-04 | Production deployment is not established by CI success or local Docker image builds. | CI and Docker builds are verified, but no production environment deployment evidence is recorded in this handover. | TLS/ingress, secret delivery, backups, restore, monitoring, alerting, scaling, and operational ownership remain environment-specific work. | Define a deployment target and complete a production-readiness review and deployment rehearsal. |
-| L-05 | The public availability query does not require JWT authentication. | `GET /api/v1/businesses/:businessId/locations/:locationId/resources/:resourceId/services/:serviceId/availability` has no route-level authentication hook and is intended for pre-login slot discovery. | Anonymous callers can query availability; request volume is controlled by rate limiting rather than user identity. | Keep the public design intentional; monitor abuse and tune IP-based rate limits and edge protection for the deployment environment. |
+| L-05 | The public availability query does not require JWT authentication. | `GET /api/v1/businesses/:businessId/locations/:locationId/resources/:resourceId/services/:serviceId/availability` has no route-level authentication hook and is intended for pre-login slot discovery. | Anonymous callers can query availability; request volume is controlled by rate limiting rather than user identity. | Keep the public design intentional. The app has a Redis-backed limit, but the fail-open behavior during Redis outages requires independent reverse-proxy limits: POST /api/v1/bookings (20/minute/client IP) and paths ending in /availability (120/minute/client IP). Restrict /ready to local monitoring or the trusted proxy. |
 
 ## 3. Dependency Audit Status
 
@@ -43,7 +43,7 @@ Rate limiting uses per-route `skipOnError` configuration:
 
 PostgreSQL remains the source of truth for booking integrity.
 
-**Production recommendation:** Add reverse-proxy rate limiting (Nginx `limit_req`, Cloudflare, or AWS WAF) as an independent security layer.
+**Production requirement:** Configure reverse-proxy rate limiting independently of Redis. The application deliberately keeps booking creation and public availability fail-open during Redis outages; do not change those route settings without replacing the PostgreSQL fallback behavior. Restrict `/ready` to trusted monitoring sources.
 
 ### 4.2 Availability cache
 
