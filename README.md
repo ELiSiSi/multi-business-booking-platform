@@ -1,3 +1,5 @@
+![CI](https://github.com/ELiSiSi/multi-business-booking-platform/actions/workflows/ci.yml/badge.svg)
+
 # Reservio — Multi-Business Booking Platform
 
 > **Status:** Phase 7 (Quality & Handover) complete · **760 tests** passing across 32 test files
@@ -24,20 +26,20 @@ buffers, and a shared booking core consumed by both the API and the Worker.
 
 ## Tech Stack
 
-| Layer                 | Technology                                           |
+| Layer | Technology |
 | --------------------- | ---------------------------------------------------- |
-| Runtime               | Node.js >= 24                                        |
-| Language              | TypeScript 5.6 (strict, ESNext/NodeNext)             |
-| Monorepo              | pnpm workspaces                                      |
-| HTTP Framework        | Fastify 5                                            |
-| ORM                   | Prisma 5.22 + PostgreSQL 16                          |
-| Cache / Queue backend | Redis 7 (ioredis)                                    |
-| Job queue             | BullMQ 5                                             |
-| Testing               | Vitest (unit + integration, real DB/Redis)            |
-| E2E Smoke Tests       | PowerShell scripts (`scripts/smoke/`)                |
-| API docs              | OpenAPI 3 via @fastify/swagger + Swagger UI at /docs |
-| CI                    | GitHub Actions (lint, typecheck, test on every push) |
-| Containerization      | Docker Compose (Postgres, Redis, API, Worker, db-tools) |
+| Runtime | Node.js >= 24 |
+| Language | TypeScript 5.6 (strict, ESNext/NodeNext) |
+| Monorepo | pnpm workspaces |
+| HTTP Framework | Fastify 5 |
+| ORM | Prisma 5.22 + PostgreSQL 16 |
+| Cache / Queue backend | Redis 7 (ioredis) |
+| Job queue | BullMQ 5 |
+| Testing | Vitest (unit + integration, real DB/Redis) |
+| E2E Smoke Tests | PowerShell scripts (`scripts/smoke/`) |
+| API docs | OpenAPI 3 via @fastify/swagger + Swagger UI at /docs |
+| CI | GitHub Actions (lint, typecheck, test on every push) |
+| Containerization | Docker Compose (Postgres, Redis, API, Worker, db-tools) |
 
 ---
 
@@ -86,16 +88,16 @@ buffers, and a shared booking core consumed by both the API and the Worker.
 **Key design decisions:**
 
 - **Single authoritative booking core:** `packages/booking-core` owns the
-  booking state machine, lifecycle policies, and transition use case. Both the
-  API and the Worker consume the same `TransitionBookingUseCase` — no duplicate
-  state-machine logic across processes (design review correction C5).
+ booking state machine, lifecycle policies, and transition use case. Both the
+ API and the Worker consume the same `TransitionBookingUseCase` — no duplicate
+ state-machine logic across processes (design review correction C5).
 - **Clean Architecture per module:** Route → Use Case → Repository → Database.
 - **PostgreSQL is the single source of truth.** Redis is a cache only — never authoritative.
 - **Double-booking prevention is enforced by the database.** The `Booking`
-  table has an `EXCLUDE USING gist` constraint on the protected interval
-  `[startAt, endAt + bufferMinutes)` for active statuses
-  (`pending`, `confirmed`, `no_show`). A resource-level advisory lock serializes
-  concurrent transitions on the same resource.
+ table has an `EXCLUDE USING gist` constraint on the protected interval
+ `[startAt, endAt + bufferMinutes)` for active statuses
+ (`pending`, `confirmed`, `no_show`). A resource-level advisory lock serializes
+ concurrent transitions on the same resource.
 - **Security by obscurity:** If Admin A tries to access Admin B's resources, the API returns `404` (not `403`) to avoid leaking existence.
 - **Tenant isolation:** Every write operation verifies ownership through the business → location → resource chain.
 - **Cursor-based pagination:** All list endpoints use cursor pagination (not offset) for stable results.
@@ -200,93 +202,93 @@ Multi_Booking/
 
 ### Identity (`/api/v1/auth`)
 
-| Method | Path              | Auth     | Description                         |
+| Method | Path | Auth | Description |
 | ------ | ----------------- | -------- | ----------------------------------- |
-| POST   | `/auth/register`  | Public   | Register new user → 201             |
-| POST   | `/auth/login`     | Public   | Login → 200 + access token + cookie |
-| POST   | `/auth/refresh`   | Cookie   | Rotate refresh token → new access   |
-| POST   | `/auth/logout`    | Bearer   | Revoke refresh token → 204          |
-| GET    | `/auth/me`        | Bearer   | Current user info → 200             |
+| POST | `/auth/register` | Public | Register new user → 201 |
+| POST | `/auth/login` | Public | Login → 200 + access token + cookie |
+| POST | `/auth/refresh` | Cookie | Rotate refresh token → new access |
+| POST | `/auth/logout` | Bearer | Revoke refresh token → 204 |
+| GET | `/auth/me` | Bearer | Current user info → 200 |
 
 ### Catalog — Business (`/businesses`)
 
-| Method | Path                 | Auth  | Role  | Description                     |
+| Method | Path | Auth | Role | Description |
 | ------ | -------------------- | ----- | ----- | ------------------------------- |
-| POST   | `/businesses`        | Yes   | Admin | Create business → 201           |
-| GET    | `/businesses/mine`   | Yes   | Any   | List own businesses (paginated) |
-| PATCH  | `/businesses/:id`    | Yes   | Admin | Update business settings        |
+| POST | `/businesses` | Yes | Admin | Create business → 201 |
+| GET | `/businesses/mine` | Yes | Any | List own businesses (paginated) |
+| PATCH | `/businesses/:id` | Yes | Admin | Update business settings |
 
 ### Catalog — Location (`/businesses/:bid/locations`)
 
-| Method | Path           | Auth | Role  | Description               |
+| Method | Path | Auth | Role | Description |
 | ------ | -------------- | ---- | ----- | ------------------------- |
-| POST   | `/`            | Yes  | Admin | Create location → 201     |
-| GET    | `/`            | Yes  | Admin | List locations (paginated) |
-| GET    | `/:id`         | Yes  | Admin | Get single location       |
-| PATCH  | `/:id`         | Yes  | Admin | Update location           |
+| POST | `/` | Yes | Admin | Create location → 201 |
+| GET | `/` | Yes | Admin | List locations (paginated) |
+| GET | `/:id` | Yes | Admin | Get single location |
+| PATCH | `/:id` | Yes | Admin | Update location |
 
 ### Catalog — Service (`/businesses/:bid/locations/:lid/services`)
 
-| Method | Path    | Auth | Role  | Description             |
+| Method | Path | Auth | Role | Description |
 | ------ | ------- | ---- | ----- | ----------------------- |
-| POST   | `/`     | Yes  | Admin | Create service → 201    |
-| GET    | `/`     | Yes  | Admin | List services           |
-| GET    | `/:id`  | Yes  | Admin | Get single service      |
-| PATCH  | `/:id`  | Yes  | Admin | Update service          |
+| POST | `/` | Yes | Admin | Create service → 201 |
+| GET | `/` | Yes | Admin | List services |
+| GET | `/:id` | Yes | Admin | Get single service |
+| PATCH | `/:id` | Yes | Admin | Update service |
 
 ### Catalog — Resource (`/businesses/:bid/locations/:lid/resources`)
 
-| Method | Path    | Auth | Role  | Description             |
+| Method | Path | Auth | Role | Description |
 | ------ | ------- | ---- | ----- | ----------------------- |
-| POST   | `/`     | Yes  | Admin | Create resource → 201   |
-| GET    | `/`     | Yes  | Admin | List resources          |
-| GET    | `/:id`  | Yes  | Admin | Get single resource     |
-| PATCH  | `/:id`  | Yes  | Admin | Update resource         |
+| POST | `/` | Yes | Admin | Create resource → 201 |
+| GET | `/` | Yes | Admin | List resources |
+| GET | `/:id` | Yes | Admin | Get single resource |
+| PATCH | `/:id` | Yes | Admin | Update resource |
 
 ### Catalog — Service ↔ Resource Assignment
 
-| Method | Path                                              | Auth | Role  | Description              |
+| Method | Path | Auth | Role | Description |
 | ------ | ------------------------------------------------- | ---- | ----- | ------------------------ |
-| POST   | `/services/:sid/resources/:rid`                   | Yes  | Admin | Assign resource → 201    |
-| DELETE | `/services/:sid/resources/:rid`                   | Yes  | Admin | Unassign resource → 204  |
-| GET    | `/services/:sid/resources`                        | Yes  | Admin | List assignments         |
+| POST | `/services/:sid/resources/:rid` | Yes | Admin | Assign resource → 201 |
+| DELETE | `/services/:sid/resources/:rid` | Yes | Admin | Unassign resource → 204 |
+| GET | `/services/:sid/resources` | Yes | Admin | List assignments |
 
 ### Availability — Rules (`/businesses/:bid/locations/:lid/resources/:rid/availability-rules`)
 
-| Method | Path    | Auth | Role  | Description                     |
+| Method | Path | Auth | Role | Description |
 | ------ | ------- | ---- | ----- | ------------------------------- |
-| POST   | `/`     | Yes  | Admin | Create rule (OPEN/BREAK) → 201  |
-| GET    | `/`     | Yes  | Admin | List rules for resource         |
-| PATCH  | `/:id`  | Yes  | Admin | Update rule                     |
-| DELETE | `/:id`  | Yes  | Admin | Delete rule → 204               |
+| POST | `/` | Yes | Admin | Create rule (OPEN/BREAK) → 201 |
+| GET | `/` | Yes | Admin | List rules for resource |
+| PATCH | `/:id` | Yes | Admin | Update rule |
+| DELETE | `/:id` | Yes | Admin | Delete rule → 204 |
 
 ### Availability — Exceptions (`/businesses/:bid/locations/:lid/resources/:rid/availability-exceptions`)
 
-| Method | Path    | Auth | Role  | Description                                |
+| Method | Path | Auth | Role | Description |
 | ------ | ------- | ---- | ----- | ------------------------------------------ |
-| POST   | `/`     | Yes  | Admin | Create exception (CLOSED/CUSTOM/BREAK) → 201 |
-| GET    | `/`     | Yes  | Admin | List exceptions for resource               |
-| PATCH  | `/:id`  | Yes  | Admin | Update exception                           |
-| DELETE | `/:id`  | Yes  | Admin | Delete exception → 204                     |
+| POST | `/` | Yes | Admin | Create exception (CLOSED/CUSTOM/BREAK) → 201 |
+| GET | `/` | Yes | Admin | List exceptions for resource |
+| PATCH | `/:id` | Yes | Admin | Update exception |
+| DELETE | `/:id` | Yes | Admin | Delete exception → 204 |
 
 ### Availability — Slot Query
 
-| Method | Path                                                                                  | Auth   | Description                          |
+| Method | Path | Auth | Description |
 | ------ | ------------------------------------------------------------------------------------- | ------ | ------------------------------------ |
-| GET    | `/.../resources/:rid/services/:sid/availability?date=YYYY-MM-DD`                      | Public | Returns available booking slots      |
+| GET | `/.../resources/:rid/services/:sid/availability?date=YYYY-MM-DD` | Public | Returns available booking slots |
 
 ### Bookings (`/bookings`)
 
-| Method | Path                       | Auth        | Description                                       |
+| Method | Path | Auth | Description |
 | ------ | -------------------------- | ----------- | ------------------------------------------------- |
-| POST   | `/bookings`                | Auth        | Create booking (requires Idempotency-Key header) → 201 |
-| GET    | `/bookings/mine`           | Customer    | List own bookings (paginated)                     |
-| GET    | `/bookings/:id`            | Owner/Admin | Get single booking                                |
-| GET    | `/businesses/:bid/bookings`| Admin       | List business bookings                            |
-| POST   | `/bookings/:id/confirm`    | Admin       | pending → confirmed                               |
-| POST   | `/bookings/:id/cancel`     | Owner/Admin | pending\|confirmed → cancelled                    |
-| POST   | `/bookings/:id/complete`   | Admin       | confirmed → completed (only after endAt + buffer) |
-| POST   | `/bookings/:id/no-show`    | Admin       | confirmed → no_show (only after startAt)          |
+| POST | `/bookings` | Auth | Create booking (requires Idempotency-Key header) → 201 |
+| GET | `/bookings/mine` | Customer | List own bookings (paginated) |
+| GET | `/bookings/:id` | Owner/Admin | Get single booking |
+| GET | `/businesses/:bid/bookings`| Admin | List business bookings |
+| POST | `/bookings/:id/confirm` | Admin | pending → confirmed |
+| POST | `/bookings/:id/cancel` | Owner/Admin | pending\|confirmed → cancelled |
+| POST | `/bookings/:id/complete` | Admin | confirmed → completed (only after endAt + buffer) |
+| POST | `/bookings/:id/no-show` | Admin | confirmed → no_show (only after startAt) |
 
 ---
 
@@ -338,15 +340,15 @@ Both the API and the Worker consume this package. Neither defines its own state 
 **Double-booking prevention — Defense in Depth:**
 
 1. PostgreSQL `EXCLUDE` constraint on `tstzrange(startAt, date_add(endAt, bufferMinutes, 'UTC'))`
-   for active statuses (pending, confirmed, no_show). This is the atomic
-   guarantee — it is enforced by the storage engine and cannot be bypassed.
+ for active statuses (pending, confirmed, no_show). This is the atomic
+ guarantee — it is enforced by the storage engine and cannot be bypassed.
 2. Resource-level advisory lock (`pg_advisory_xact_lock`) serializes competing
-   transitions on the same resource.
+ transitions on the same resource.
 3. Optimistic concurrency — the updateMany in the repository uses
-   `WHERE id = ? AND status = expectedStatus` so a stale transition is rejected.
+ `WHERE id = ? AND status = expectedStatus` so a stale transition is rejected.
 4. Snapshot semantics: Each booking stores its own `durationMinutes`, `bufferMinutes`,
-   and `priceCents` at creation time. Later changes to the resource or business policy
-   do not retroactively alter existing bookings.
+ and `priceCents` at creation time. Later changes to the resource or business policy
+ do not retroactively alter existing bookings.
 
 ---
 
@@ -355,7 +357,7 @@ Both the API and the Worker consume this package. Neither defines its own state 
 There are two supported ways to run the project locally:
 
 - **(A) Host mode** — API and Worker run on your machine, only Postgres + Redis run in Docker.
-  This is the default and the recommended way for day-to-day development.
+ This is the default and the recommended way for day-to-day development.
 - **(B) Full Docker mode** — everything runs inside Docker Compose.
 
 The `.env.example` defaults to **Host mode (A)**. If you prefer Full Docker (B), there
